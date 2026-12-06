@@ -59,7 +59,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ user, onSe
             </h1>
             
             <p className="text-[#557B69] text-sm max-w-xl">
-              Track your emotional equilibrium, explore real-time sentiment intelligence, and chat with your empathetic AI companion.
+              Track your emotional equilibrium and explore real-time sentiment intelligence.
             </p>
           </div>
 
@@ -76,7 +76,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ user, onSe
         </div>
       </div>
 
-      {/* Combined AI Sanctuary Suite (Emotion Check-in & AI Companion) */}
+      {/* Emotional Sanctuary Suite (Emotion Check-in & Unified Analysis) */}
       <AIModulesSection />
 
       {/* Top Quick Stats Grid */}

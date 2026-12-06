@@ -13,7 +13,8 @@ import {
   HelpCircle,
   Sprout,
   Globe,
-  Sparkles
+  Sparkles,
+  MessageSquareHeart
 } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
 
@@ -34,9 +35,10 @@ export type SidebarTab =
 interface SidebarProps {
   activeTab: SidebarTab;
   onSelectTab: (tab: SidebarTab) => void;
+  onOpenCompanion?: () => void;
 }
 
-export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab }) => {
+export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, onOpenCompanion }) => {
   const { t, selectedLanguageObj, openLanguageDrawer } = useLanguage();
 
   const mainNavItems = [
@@ -96,6 +98,17 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab }) => {
               </button>
             );
           })}
+
+          {onOpenCompanion && (
+            <button
+              type="button"
+              onClick={onOpenCompanion}
+              className="w-full flex items-center gap-3.5 px-4 py-2.5 rounded-2xl text-xs font-semibold text-slate-600 hover:text-[#2D6A4F] hover:bg-[#edf4ee] transition-all duration-200 cursor-pointer"
+            >
+              <MessageSquareHeart className="w-4 h-4 text-slate-500" />
+              <span>{t('gemini_companion', 'AI Companion')}</span>
+            </button>
+          )}
         </nav>
       </div>
 
@@ -134,6 +147,17 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab }) => {
               </button>
             );
           })}
+
+          {onOpenCompanion && (
+            <button
+              type="button"
+              onClick={onOpenCompanion}
+              className="w-full flex items-center gap-3.5 px-4 py-2.5 rounded-2xl text-xs font-semibold text-slate-600 hover:text-[#2D6A4F] hover:bg-[#edf4ee] transition-all duration-200 cursor-pointer"
+            >
+              <MessageSquareHeart className="w-4 h-4 text-slate-500" />
+              <span>{t('gemini_companion', 'AI Companion')}</span>
+            </button>
+          )}
         </nav>
 
         {/* Small Encouragement Card */}

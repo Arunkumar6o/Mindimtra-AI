@@ -32,11 +32,13 @@ interface MindmitraDashboardProps {
   user: { id?: string; email: string; name: string } | null;
   onLogout: () => void;
   onNavigateToLogin?: () => void;
+  onOpenCompanion?: () => void;
 }
 
 export const MindmitraDashboard: React.FC<MindmitraDashboardProps> = ({
   user,
-  onLogout
+  onLogout,
+  onOpenCompanion
 }) => {
   const [activeSidebarTab, setActiveSidebarTab] = useState<SidebarTab>('dashboard');
   const [activeToast, setActiveToast] = useState<string | null>(null);
@@ -70,6 +72,7 @@ export const MindmitraDashboard: React.FC<MindmitraDashboardProps> = ({
             triggerNotification(`Switched view to ${tab.replace('-', ' ').toUpperCase()}`);
           }
         }}
+        onOpenCompanion={onOpenCompanion}
       />
 
       {/* Main Content Workspace */}
@@ -200,7 +203,7 @@ export const MindmitraDashboard: React.FC<MindmitraDashboardProps> = ({
 
               </div>
 
-              {/* Row 5: AI Sanctuary Suite (Emotion Check-in & AI Companion) */}
+              {/* Row 5: Emotional Sanctuary Suite (Emotion Check-in & Unified Analysis) */}
               <div className="pt-4">
                 <AIModulesSection user={user} />
               </div>

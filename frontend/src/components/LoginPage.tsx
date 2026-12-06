@@ -16,21 +16,27 @@ import {
 import { 
   registerUserInSupabase, 
   loginUserWithSupabase, 
+  verifySignupEmailOtp,
+  resendVerificationEmail,
   DEMO_USER
 } from '../lib/supabase';
 
 interface LoginPageProps {
-  user: { email: string; name: string; id?: string } | null;
-  onSuccessLogin: (userData: { email: string; name: string; id?: string }) => void;
+  user: { email: string; name: string; id?: string; isDemo?: boolean } | null;
+  onSuccessLogin: (userData: { email: string; name: string; id?: string; isDemo?: boolean }) => void;
   onLogout: () => void;
   onNavigateHome: () => void;
+  initialError?: string | null;
+  onClearInitialError?: () => void;
 }
 
 export const LoginPage: React.FC<LoginPageProps> = ({
   user,
   onSuccessLogin,
   onLogout,
-  onNavigateHome
+  onNavigateHome,
+  initialError,
+  onClearInitialError
 }) => {
   const [isRegister, setIsRegister] = useState(false);
   const [name, setName] = useState('');
@@ -38,20 +44,85 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
-  const [errorMsg, setErrorMsg] = useState('');
+  const [errorMsg, setErrorMsg] = useState(initialError || '');
   const [successMsg, setSuccessMsg] = useState('');
+  const [pendingVerificationEmail, setPendingVerificationEmail] = useState('');
+  const [otpCode, setOtpCode] = useState('');
+  const [isVerifyingOtp, setIsVerifyingOtp] = useState(false);
+  const [isResending, setIsResending] = useState(false);
 
   const handleDemoFill = () => {
     setEmail(DEMO_USER.email);
     setPassword(DEMO_USER.password);
     setName(DEMO_USER.name);
     setErrorMsg('');
+    onClearInitialError?.();
+  };
+
+  const handleVerifyOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg('');
+    setSuccessMsg('');
+    setIsVerifyingOtp(true);
+
+    const { user: verifiedUser, error } = await verifySignupEmailOtp(
+      pendingVerificationEmail || email,
+      otpCode
+    );
+
+    setIsVerifyingOtp(false);
+
+    if (error || !verifiedUser) {
+      setErrorMsg(error || 'Invalid or expired verification code.');
+      return;
+    }
+
+    const userObj = {
+      id: verifiedUser.id,
+      email: verifiedUser.email,
+      name: verifiedUser.name,
+      isDemo: false
+    };
+    if (verifiedUser.token) {
+      localStorage.setItem('mindmitra_token', verifiedUser.token);
+    }
+    localStorage.setItem('mindmitra_user', JSON.stringify(userObj));
+
+    setSuccessMsg('Email verified! Taking you to your initial assessment...');
+    setPendingVerificationEmail('');
+    setTimeout(() => {
+      onSuccessLogin(userObj);
+      onNavigateHome();
+    }, 600);
+  };
+
+  const handleResendVerification = async () => {
+    const targetEmail = (pendingVerificationEmail || email).trim();
+    if (!targetEmail) {
+      setErrorMsg('Please enter your email address first so we can resend the verification link.');
+      return;
+    }
+
+    setErrorMsg('');
+    setSuccessMsg('');
+    setIsResending(true);
+
+    const { success, error } = await resendVerificationEmail(targetEmail);
+    setIsResending(false);
+
+    if (!success || error) {
+      setErrorMsg(error || 'Failed to resend verification email.');
+      return;
+    }
+
+    setSuccessMsg(`A new verification email was sent to ${targetEmail}.`);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
     setSuccessMsg('');
+    onClearInitialError?.();
     setIsLoading(true);
 
     const cleanEmail = email.trim();
@@ -84,10 +155,21 @@ export const LoginPage: React.FC<LoginPageProps> = ({
           return;
         }
 
+        if (registeredUser.requiresEmailConfirmation) {
+          setPendingVerificationEmail(registeredUser.email);
+          setSuccessMsg(
+            `Verification email sent to ${registeredUser.email}. Click the link in your email or enter the 6-digit code below.`
+          );
+          setIsRegister(false);
+          setIsLoading(false);
+          return;
+        }
+
         const userObj = {
           id: registeredUser.id,
           email: registeredUser.email,
-          name: registeredUser.name
+          name: registeredUser.name,
+          isDemo: Boolean(registeredUser.isDemo)
         };
 
         // Save active session token
@@ -119,7 +201,8 @@ export const LoginPage: React.FC<LoginPageProps> = ({
         const userObj = {
           id: authUser.id,
           email: authUser.email,
-          name: authUser.name
+          name: authUser.name,
+          isDemo
         };
 
         if (authUser.token) {
@@ -240,7 +323,12 @@ export const LoginPage: React.FC<LoginPageProps> = ({
             <div className="flex bg-[#f4f7f5] p-1 rounded-xl border border-slate-200">
               <button
                 type="button"
-                onClick={() => { setIsRegister(false); setErrorMsg(''); setSuccessMsg(''); }}
+                onClick={() => {
+                  setIsRegister(false);
+                  setErrorMsg('');
+                  setSuccessMsg('');
+                  onClearInitialError?.();
+                }}
                 className={`flex-1 py-2 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
                   !isRegister
                     ? 'bg-[#2D6A4F] text-white shadow-sm'
@@ -251,7 +339,13 @@ export const LoginPage: React.FC<LoginPageProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => { setIsRegister(true); setErrorMsg(''); setSuccessMsg(''); }}
+                onClick={() => {
+                  setIsRegister(true);
+                  setPendingVerificationEmail('');
+                  setErrorMsg('');
+                  setSuccessMsg('');
+                  onClearInitialError?.();
+                }}
                 className={`flex-1 py-2 text-xs font-semibold rounded-lg transition-all cursor-pointer ${
                   isRegister
                     ? 'bg-[#2D6A4F] text-white shadow-sm'
@@ -263,10 +357,22 @@ export const LoginPage: React.FC<LoginPageProps> = ({
             </div>
 
             {/* Alert Messages */}
-            {errorMsg && (
-              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0 text-rose-500" />
-                <span>{errorMsg}</span>
+            {(errorMsg || initialError) && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs space-y-2">
+                <div className="flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 text-rose-500 mt-0.5" />
+                  <span>{errorMsg || initialError}</span>
+                </div>
+                {email.trim() && (
+                  <button
+                    type="button"
+                    disabled={isResending}
+                    onClick={() => void handleResendVerification()}
+                    className="text-[11px] font-bold text-[#2D6A4F] hover:underline cursor-pointer"
+                  >
+                    {isResending ? 'Sending...' : 'Resend verification email'}
+                  </button>
+                )}
               </div>
             )}
 
@@ -275,6 +381,59 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                 <CheckCircle className="w-4 h-4 shrink-0 text-[#2D6A4F]" />
                 <span>{successMsg}</span>
               </div>
+            )}
+
+            {/* Pending Email Verification Panel */}
+            {pendingVerificationEmail && !isRegister && (
+              <form
+                onSubmit={handleVerifyOtp}
+                className="p-4 rounded-2xl bg-[#f4f7f5] border border-[#d8e8dc] space-y-3"
+              >
+                <div className="space-y-1">
+                  <p className="text-xs font-bold text-[#1B4332]">
+                    Verify {pendingVerificationEmail}
+                  </p>
+                  <p className="text-[11px] text-[#557B69]">
+                    Click the verification link in your email, or enter your 6-digit verification code if shown:
+                  </p>
+                </div>
+
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    placeholder="6-digit code (optional)"
+                    value={otpCode}
+                    onChange={(e) => setOtpCode(e.target.value)}
+                    className="flex-1 px-3.5 py-2 rounded-xl bg-white border border-slate-200 text-xs text-slate-800 focus:outline-none focus:border-[#2D6A4F]"
+                  />
+                  <button
+                    type="submit"
+                    disabled={isVerifyingOtp || !otpCode.trim()}
+                    className="px-4 py-2 rounded-xl bg-[#2D6A4F] hover:bg-[#1B4332] text-white text-xs font-bold disabled:opacity-50 cursor-pointer"
+                  >
+                    {isVerifyingOtp ? 'Verifying...' : 'Verify Code'}
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-between text-[11px]">
+                  <button
+                    type="button"
+                    disabled={isResending}
+                    onClick={() => void handleResendVerification()}
+                    className="text-[#2D6A4F] font-bold hover:underline cursor-pointer disabled:opacity-50"
+                  >
+                    {isResending ? 'Resending...' : 'Resend verification email'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPendingVerificationEmail('')}
+                    className="text-slate-500 hover:text-slate-700 cursor-pointer"
+                  >
+                    Already verified? Sign in below
+                  </button>
+                </div>
+              </form>
             )}
 
             {/* Form Fields */}
