@@ -2,7 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { 
   Users, 
   Plus, 
-  CheckCircle2
+  CheckCircle2,
+  X
 } from 'lucide-react';
 import { 
   getCommunityPosts, 
@@ -55,7 +56,7 @@ export const CommunitySection: React.FC = () => {
         <div className="space-y-1">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white border border-[#2D6A4F]/20 text-[#2D6A4F] text-xs font-bold">
             <Users className="w-3.5 h-3.5" />
-            <span>Anonymous Peer Sanctuary</span>
+            <span>Anonymous Peer Support</span>
           </div>
           <h2 className="text-2xl font-black text-[#1B4332] tracking-tight">
             You Are Never Alone in This
@@ -142,11 +143,25 @@ export const CommunitySection: React.FC = () => {
 
       {/* Share Modal */}
       {showShareModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4 animate-fadeIn">
-          <div className="bg-white rounded-3xl p-6 sm:p-8 max-w-lg w-full border border-slate-200 shadow-2xl space-y-4">
-            <h3 className="text-base font-bold text-[#1B4332]">Share an Anonymous Reflection</h3>
+        <div
+          onClick={() => setShowShareModal(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4 animate-fadeIn"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-3xl p-6 sm:p-8 max-w-lg w-full border border-slate-200 shadow-2xl space-y-4 relative"
+          >
+            <button
+              type="button"
+              onClick={() => setShowShareModal(false)}
+              aria-label="Close modal"
+              className="absolute top-5 right-5 p-2 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 hover:text-slate-800 transition-colors cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+            <h3 className="text-base font-bold text-[#1B4332] pr-8">Share an Anonymous Reflection</h3>
             <p className="text-xs text-slate-500">
-              Your identity is protected. All private information (like phone numbers or emails) is automatically sanitized.
+              Your identity stays private. Personal details are never shown on community posts.
             </p>
 
             <form onSubmit={handleCreatePost} className="space-y-4">

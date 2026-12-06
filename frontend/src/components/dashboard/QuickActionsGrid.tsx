@@ -1,18 +1,18 @@
 import React from 'react';
-import { PhoneCall, UserCheck, ShieldCheck, Briefcase } from 'lucide-react';
+import { PhoneCall, UserCheck, Calendar, Heart } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
 
 interface QuickActionsGridProps {
   onEmergencyHelp?: () => void;
   onFindTherapist?: () => void;
-  onCrisisResources?: () => void;
+  onBookAppointment?: () => void;
   onSelfCareTools?: () => void;
 }
 
 export const QuickActionsGrid: React.FC<QuickActionsGridProps> = ({
   onEmergencyHelp,
   onFindTherapist,
-  onCrisisResources,
+  onBookAppointment,
   onSelfCareTools
 }) => {
   const { t } = useLanguage();
@@ -20,7 +20,7 @@ export const QuickActionsGrid: React.FC<QuickActionsGridProps> = ({
   const items = [
     {
       id: 'emergency',
-      label: t('emergency_help', 'Emergency Help'),
+      label: t('emergency_help', '24/7 Helplines'),
       icon: PhoneCall,
       bgColor: 'bg-[#FDEEEF] hover:bg-[#FCDADF]',
       textColor: 'text-[#E53E3E]',
@@ -37,18 +37,18 @@ export const QuickActionsGrid: React.FC<QuickActionsGridProps> = ({
       onClick: onFindTherapist
     },
     {
-      id: 'crisis',
-      label: t('crisis_resources', 'Crisis Resources'),
-      icon: ShieldCheck,
+      id: 'appointments',
+      label: t('book_session', 'Book Session'),
+      icon: Calendar,
       bgColor: 'bg-[#E3F2FD] hover:bg-[#BBDEFB]',
       textColor: 'text-[#1976D2]',
       iconColor: 'text-[#1976D2]',
-      onClick: onCrisisResources
+      onClick: onBookAppointment
     },
     {
-      id: 'tools',
-      label: t('self_care_tools', 'Self-Care Tools'),
-      icon: Briefcase,
+      id: 'my-mirror',
+      label: t('my_mirror', 'MY MIRROR'),
+      icon: Heart,
       bgColor: 'bg-[#F3E5F5] hover:bg-[#E1BEE7]',
       textColor: 'text-[#7B1FA2]',
       iconColor: 'text-[#7B1FA2]',
@@ -58,14 +58,16 @@ export const QuickActionsGrid: React.FC<QuickActionsGridProps> = ({
 
   return (
     <div className="space-y-3">
-      <h3 className="text-sm font-bold text-[#1B4332]">{t('dashboard', 'Quick Actions')}</h3>
-
+      <h3 className="text-sm font-bold text-[#1B4332]">
+        {t('quick_actions', 'Quick Actions')}
+      </h3>
 
       <div className="grid grid-cols-2 gap-3">
         {items.map((item) => {
           const Icon = item.icon;
           return (
             <button
+              type="button"
               key={item.id}
               onClick={item.onClick}
               className={`p-4 rounded-2xl ${item.bgColor} border border-transparent flex flex-col items-center justify-center text-center transition-all cursor-pointer group hover:shadow-md transform hover:-translate-y-0.5 space-y-2 h-24`}

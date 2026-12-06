@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { AlertCircle } from 'lucide-react';
+import { AlertCircle, Loader2, Sprout } from 'lucide-react';
 import { AssessmentSidebar } from './AssessmentSidebar';
 import { AssessmentNavigation } from './AssessmentNavigation';
 import { GeneralDetailsStep } from './GeneralDetailsStep';
@@ -38,46 +38,67 @@ export const AssessmentLayout: React.FC<AssessmentLayoutProps> = ({
   const userKey = user.id || user.email;
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
-  const [currentStep, setCurrentStep] = useState<AssessmentStepNumber>(() => {
-    const draft = loadAssessmentDraft(userKey, currentLanguage);
-    return draft?.currentStep || 1;
-  });
-
-  const [formData, setFormData] = useState<InitialAssessmentFormData>(() => {
-    const draft = loadAssessmentDraft(userKey, currentLanguage);
-    return draft?.data || createInitialAssessmentFormData(currentLanguage);
-  });
-
-  const [completedSteps, setCompletedSteps] = useState<AssessmentStepNumber[]>(() => {
-    const draft = loadAssessmentDraft(userKey, currentLanguage);
-    if (!draft) return [];
-    const done: AssessmentStepNumber[] = [];
-    for (let s = 1 as AssessmentStepNumber; s < draft.currentStep; s = (s + 1) as AssessmentStepNumber) {
-      if (!validateAssessmentStep(s, draft.data)) {
-        done.push(s);
-      }
-    }
-    return done;
-  });
-
+  const [isLoadingDraft, setIsLoadingDraft] = useState<boolean>(true);
+  const [currentStep, setCurrentStep] = useState<AssessmentStepNumber>(1);
+  const [formData, setFormData] = useState<InitialAssessmentFormData>(() =>
+    createInitialAssessmentFormData(currentLanguage)
+  );
+  const [completedSteps, setCompletedSteps] = useState<AssessmentStepNumber[]>([]);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
 
-  // Sync preferredLanguage from draft if restored
+  // Restore any in-progress draft from Supabase on mount / user change
   useEffect(() => {
-    const draft = loadAssessmentDraft(userKey, currentLanguage);
-    if (draft?.data.generalDetails.preferredLanguage) {
-      setLanguage(draft.data.generalDetails.preferredLanguage);
-    }
-    // Run only when userKey changes
+    let cancelled = false;
+
+    const restoreDraft = async () => {
+      setIsLoadingDraft(true);
+      const draft = await loadAssessmentDraft(user, currentLanguage);
+      if (cancelled) return;
+
+      if (draft) {
+        setCurrentStep(draft.currentStep);
+        setFormData(draft.data);
+        if (draft.data.generalDetails.preferredLanguage) {
+          setLanguage(draft.data.generalDetails.preferredLanguage);
+        }
+        const done: AssessmentStepNumber[] = [];
+        for (
+          let s = 1 as AssessmentStepNumber;
+          s < draft.currentStep;
+          s = (s + 1) as AssessmentStepNumber
+        ) {
+          if (!validateAssessmentStep(s, draft.data)) {
+            done.push(s);
+          }
+        }
+        setCompletedSteps(done);
+      } else {
+        setCurrentStep(1);
+        setFormData(createInitialAssessmentFormData(currentLanguage));
+        setCompletedSteps([]);
+      }
+
+      setIsLoadingDraft(false);
+    };
+
+    void restoreDraft();
+
+    return () => {
+      cancelled = true;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userKey]);
 
-  // Persist in-progress draft on every answer/step change (never marks completed)
+  // Debounced sync of in-progress draft to Supabase (zero localStorage)
   useEffect(() => {
-    saveAssessmentDraft(userKey, currentStep, formData);
-  }, [userKey, currentStep, formData]);
+    if (isLoadingDraft || isSubmitting) return;
+    const timer = setTimeout(() => {
+      void saveAssessmentDraft(user, currentStep, formData);
+    }, 600);
+    return () => clearTimeout(timer);
+  }, [user, currentStep, formData, isLoadingDraft, isSubmitting]);
 
   const scrollToTop = () => {
     scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
@@ -97,7 +118,9 @@ export const AssessmentLayout: React.FC<AssessmentLayoutProps> = ({
     setCompletedSteps((prev) => (prev.includes(currentStep) ? prev : [...prev, currentStep]));
 
     if (currentStep < 5) {
-      setCurrentStep((currentStep + 1) as AssessmentStepNumber);
+      const nextStep = (currentStep + 1) as AssessmentStepNumber;
+      setCurrentStep(nextStep);
+      void saveAssessmentDraft(user, nextStep, formData);
       scrollToTop();
     }
   };
@@ -106,7 +129,9 @@ export const AssessmentLayout: React.FC<AssessmentLayoutProps> = ({
     setValidationError(null);
     setSubmitError(null);
     if (currentStep > 1) {
-      setCurrentStep((currentStep - 1) as AssessmentStepNumber);
+      const prevStep = (currentStep - 1) as AssessmentStepNumber;
+      setCurrentStep(prevStep);
+      void saveAssessmentDraft(user, prevStep, formData);
       scrollToTop();
     }
   };
@@ -138,7 +163,6 @@ export const AssessmentLayout: React.FC<AssessmentLayoutProps> = ({
     setIsSubmitting(false);
 
     if (!result.success || !result.record) {
-      // Preserve all answers & remain incomplete on Supabase failure
       setSubmitError(
         result.error ||
           'Unable to save your assessment right now. Your answers are preserved—please try again.'
@@ -150,12 +174,27 @@ export const AssessmentLayout: React.FC<AssessmentLayoutProps> = ({
     onCompleted(result.record);
   };
 
+  if (isLoadingDraft) {
+    return (
+      <div className="min-h-screen flex items-center justify-center p-4 bg-[#f4f7f5]">
+        <div className="bg-white border border-[#e5ebe6] rounded-3xl shadow-sm p-8 max-w-md w-full text-center space-y-4">
+          <div className="w-12 h-12 rounded-2xl bg-[#2D6A4F] text-white flex items-center justify-center mx-auto shadow-md">
+            <Sprout className="w-6 h-6 text-emerald-100" />
+          </div>
+          <div className="flex items-center justify-center gap-2 text-sm font-bold text-[#1B4332]">
+            <Loader2 className="w-4 h-4 animate-spin text-[#2D6A4F]" />
+            <span>Loading your assessment from Supabase...</span>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   const activeStepMeta = ASSESSMENT_STEPS[currentStep - 1];
 
   return (
     <div className="min-h-screen bg-[#f4f7f5] py-5 sm:py-8 lg:py-10 px-3 sm:px-6 flex items-center justify-center">
       <div className="w-full max-w-6xl bg-white rounded-3xl border border-[#e5ebe6] shadow-xl shadow-emerald-950/5 overflow-hidden grid grid-cols-1 lg:grid-cols-12">
-        {/* Left Sidebar: Branding + Vertical Progress */}
         <AssessmentSidebar
           user={user}
           currentStep={currentStep}
@@ -164,13 +203,11 @@ export const AssessmentLayout: React.FC<AssessmentLayoutProps> = ({
           onLogout={onLogout}
         />
 
-        {/* Right Section: Step Questions & Navigation */}
         <main
           ref={scrollContainerRef}
           className="lg:col-span-8 bg-white p-5 sm:p-8 lg:p-10 flex flex-col justify-between min-h-[620px]"
         >
           <div className="space-y-6">
-            {/* Step Heading */}
             <div className="pb-4 border-b border-[#e5ebe6] flex items-center justify-between gap-3">
               <div>
                 <p className="text-[11px] font-bold uppercase tracking-wider text-[#2D6A4F]">
@@ -185,7 +222,6 @@ export const AssessmentLayout: React.FC<AssessmentLayoutProps> = ({
               </span>
             </div>
 
-            {/* Validation or Submission Error Alert */}
             {(validationError || submitError) && (
               <div
                 role="alert"
@@ -196,7 +232,6 @@ export const AssessmentLayout: React.FC<AssessmentLayoutProps> = ({
               </div>
             )}
 
-            {/* Step Content */}
             <div key={currentStep}>
               {currentStep === 1 && (
                 <GeneralDetailsStep
@@ -246,7 +281,6 @@ export const AssessmentLayout: React.FC<AssessmentLayoutProps> = ({
             </div>
           </div>
 
-          {/* Bottom Navigation */}
           <AssessmentNavigation
             currentStep={currentStep}
             isSubmitting={isSubmitting}

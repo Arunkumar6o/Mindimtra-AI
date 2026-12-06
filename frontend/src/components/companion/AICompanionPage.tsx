@@ -352,7 +352,7 @@ export const AICompanionPage: React.FC<AICompanionPageProps> = ({
           <div className="flex items-center gap-2.5 flex-wrap">
             <span className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#E8F5E9] border border-[#d8e8dc] text-[11px] font-semibold text-[#2D6A4F]">
               <ShieldCheck className="w-3.5 h-3.5" />
-              <span>Private & PII-Protected</span>
+              <span>Private & Encrypted</span>
             </span>
 
             {!isOnboarding && onBackToDashboard && (
@@ -391,7 +391,7 @@ export const AICompanionPage: React.FC<AICompanionPageProps> = ({
                 <span>2. AI Companion Check-In</span>
               </span>
               <span className="text-slate-300">→</span>
-              <span className="text-slate-400 font-medium">3. Sanctuary Dashboard</span>
+              <span className="text-slate-400 font-medium">3. Personal Dashboard</span>
             </div>
 
             {assessmentRecord && (
@@ -422,7 +422,7 @@ export const AICompanionPage: React.FC<AICompanionPageProps> = ({
               <span>MindMitra Empathetic Companion</span>
               <span className="px-2 py-0.5 text-[10px] font-bold bg-[#E8F5E9] text-[#2D6A4F] border border-[#d8e8dc] rounded-full flex items-center gap-1">
                 <Sparkles className="w-3 h-3 text-amber-500" />
-                <span>Gemini AI</span>
+                <span>Compassionate Guide</span>
               </span>
             </div>
 
@@ -509,7 +509,7 @@ export const AICompanionPage: React.FC<AICompanionPageProps> = ({
                       <span className="text-[#2D6A4F] font-semibold">• Saved to Reflections</span>
                     )}
                     {msg.scrubbed && (
-                      <span className="text-[#2D6A4F] font-semibold">• PII Protected</span>
+                      <span className="text-[#2D6A4F] font-semibold">• Confidential</span>
                     )}
                   </div>
                 </div>

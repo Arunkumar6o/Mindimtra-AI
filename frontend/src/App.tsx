@@ -4,15 +4,15 @@ import { LandingPage } from './components/LandingPage';
 import { MindmitraDashboard } from './components/dashboard/MindmitraDashboard';
 import { AssessmentLayout } from './components/assessment/AssessmentLayout';
 import { AICompanionPage } from './components/companion/AICompanionPage';
+import { FloatingAICompanion } from './components/companion/FloatingAICompanion';
 import { useAssessmentStatus } from './hooks/useAssessmentStatus';
 import {
   supabase,
-  isSupabaseConfigured,
-  handleSupabaseAuthCallback,
-  DEMO_USER
+  isSupabaseConfigured
 } from './lib/supabase';
+import { getUserPreferences } from './services/sanctuaryDbService';
 import { CheckCircle2, AlertCircle, Loader2, Sprout, RotateCcw, LogOut } from 'lucide-react';
-import { LanguageProvider } from './context/LanguageContext';
+import { LanguageProvider, useLanguage } from './context/LanguageContext';
 import type { AuthUser, StoredInitialAssessmentRecord } from './types/assessment';
 
 function isDashboardRouteRequested(): boolean {
@@ -33,7 +33,8 @@ function isCompanionRouteRequested(): boolean {
   return path.startsWith('/companion') || path.startsWith('/ai-companion') || hash.includes('companion');
 }
 
-export function App() {
+function AppContent() {
+  const { setLanguage } = useLanguage();
   const [activeOption, setActiveOption] = useState<string>(() =>
     isDashboardRouteRequested() || isAssessmentRouteRequested() || isCompanionRouteRequested()
       ? 'login'
@@ -43,10 +44,6 @@ export function App() {
   const [authInitialized, setAuthInitialized] = useState<boolean>(false);
   const [showLoginToast, setShowLoginToast] = useState<boolean>(false);
   const [onboardingToast, setOnboardingToast] = useState<string | null>(null);
-  const [authCallbackError, setAuthCallbackError] = useState<string | null>(null);
-  const [completedView, setCompletedView] = useState<'dashboard' | 'companion'>(() =>
-    isCompanionRouteRequested() ? 'companion' : 'dashboard'
-  );
 
   const {
     phase: onboardingPhase,
@@ -57,82 +54,30 @@ export function App() {
     markChatbotOnboardingCompleted
   } = useAssessmentStatus(user);
 
-  // Restore authoritative auth session on mount
+  // Restore authoritative Supabase Auth session on mount
   useEffect(() => {
     let mounted = true;
 
     const restoreSession = async () => {
       let restoredUser: AuthUser | null = null;
-      let callbackHadError = false;
 
       if (isSupabaseConfigured()) {
-        // 1. Handle Supabase email verification / auth callback URL parameters first
-        const callbackRes = await handleSupabaseAuthCallback();
-        if (mounted && callbackRes.error) {
-          callbackHadError = true;
-          setAuthCallbackError(callbackRes.error);
-          setActiveOption('login');
-        } else if (callbackRes.verifiedUser) {
-          restoredUser = callbackRes.verifiedUser;
-          localStorage.setItem('mindmitra_user', JSON.stringify(restoredUser));
-          if (restoredUser.token) {
-            localStorage.setItem('mindmitra_token', restoredUser.token);
+        try {
+          const { data } = await supabase.auth.getSession();
+          if (data?.session?.user) {
+            const sbUser = data.session.user;
+            restoredUser = {
+              id: sbUser.id,
+              email: sbUser.email || '',
+              name:
+                sbUser.user_metadata?.full_name ||
+                sbUser.email?.split('@')[0] ||
+                'MindMitra Friend',
+              token: data.session.access_token
+            };
           }
-          if (mounted && callbackRes.verifiedNotice) {
-            setOnboardingToast(callbackRes.verifiedNotice);
-            setTimeout(() => {
-              setOnboardingToast(null);
-            }, 4000);
-          }
-        }
-
-        // 2. Otherwise check existing active Supabase session
-        if (!restoredUser) {
-          try {
-            const { data } = await supabase.auth.getSession();
-            if (data?.session?.user) {
-              const sbUser = data.session.user;
-              restoredUser = {
-                id: sbUser.id,
-                email: sbUser.email || '',
-                name:
-                  sbUser.user_metadata?.full_name ||
-                  sbUser.email?.split('@')[0] ||
-                  'MindMitra Friend',
-                token: data.session.access_token,
-                isDemo: false
-              };
-              localStorage.setItem('mindmitra_user', JSON.stringify(restoredUser));
-            }
-          } catch {
-            // Fall back to localStorage check below
-          }
-        }
-      }
-
-      if (!restoredUser) {
-        const savedUser = localStorage.getItem('mindmitra_user');
-        if (savedUser) {
-          try {
-            const parsed = JSON.parse(savedUser) as AuthUser;
-            const isDemo =
-              Boolean(parsed.isDemo) ||
-              parsed.email?.toLowerCase() === DEMO_USER.email.toLowerCase() ||
-              parsed.id === 'demo_user_id_123';
-
-            if (!isSupabaseConfigured() || isDemo) {
-              restoredUser = {
-                ...parsed,
-                id: parsed.id || (isDemo ? 'demo_user_id_123' : '11111111-1111-1111-1111-111111111111'),
-                isDemo
-              };
-            } else {
-              localStorage.removeItem('mindmitra_user');
-              localStorage.removeItem('mindmitra_token');
-            }
-          } catch {
-            localStorage.removeItem('mindmitra_user');
-          }
+        } catch {
+          // Unauthenticated
         }
       }
 
@@ -140,8 +85,7 @@ export function App() {
         setUser(restoredUser);
         if (
           !restoredUser &&
-          (callbackHadError ||
-            isDashboardRouteRequested() ||
+          (isDashboardRouteRequested() ||
             isAssessmentRouteRequested() ||
             isCompanionRouteRequested())
         ) {
@@ -156,8 +100,6 @@ export function App() {
     const { data: authListener } = supabase.auth.onAuthStateChange((event, session) => {
       if (!mounted) return;
       if (event === 'SIGNED_OUT') {
-        localStorage.removeItem('mindmitra_token');
-        localStorage.removeItem('mindmitra_user');
         setUser(null);
       } else if (event === 'SIGNED_IN' && session?.user) {
         const sbUser = session.user;
@@ -168,10 +110,8 @@ export function App() {
             sbUser.user_metadata?.full_name ||
             sbUser.email?.split('@')[0] ||
             'MindMitra Friend',
-          token: session.access_token,
-          isDemo: false
+          token: session.access_token
         };
-        localStorage.setItem('mindmitra_user', JSON.stringify(signedInUser));
         setUser(signedInUser);
       }
     });
@@ -182,7 +122,24 @@ export function App() {
     };
   }, []);
 
-  // Listen to browser navigation (back/forward or manual URL changes)
+  // Sync preferred language from Supabase user_preferences when user logs in
+  useEffect(() => {
+    if (!user?.id) return;
+    let cancelled = false;
+
+    void getUserPreferences(user.id).then((prefs) => {
+      if (!cancelled && prefs.preferred_language) {
+        setLanguage(prefs.preferred_language);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id]);
+
+  // Listen to browser navigation
   useEffect(() => {
     const handleRouteChange = () => {
       if (
@@ -190,8 +147,6 @@ export function App() {
         (isDashboardRouteRequested() || isAssessmentRouteRequested() || isCompanionRouteRequested())
       ) {
         setActiveOption('login');
-      } else if (user && onboardingPhase === 'completed') {
-        setCompletedView(isCompanionRouteRequested() ? 'companion' : 'dashboard');
       }
     };
     window.addEventListener('popstate', handleRouteChange);
@@ -200,7 +155,7 @@ export function App() {
       window.removeEventListener('popstate', handleRouteChange);
       window.removeEventListener('hashchange', handleRouteChange);
     };
-  }, [user, onboardingPhase]);
+  }, [user]);
 
   // Enforce strict onboarding route gating without infinite redirects
   useEffect(() => {
@@ -232,29 +187,14 @@ export function App() {
     }
 
     if (onboardingPhase === 'completed') {
-      const targetPath = completedView === 'companion' ? '/companion' : '/dashboard';
-      if (currentPath !== targetPath) {
-        window.history.replaceState(null, '', targetPath);
+      if (currentPath !== '/dashboard') {
+        window.history.replaceState(null, '', '/dashboard');
       }
     }
-  }, [authInitialized, user, onboardingPhase, completedView]);
+  }, [authInitialized, user, onboardingPhase]);
 
   const handleSuccessLogin = (userData: AuthUser) => {
-    const isDemo =
-      Boolean(userData.isDemo) ||
-      userData.email.toLowerCase() === DEMO_USER.email.toLowerCase() ||
-      userData.id === 'demo_user_id_123';
-
-    const enriched: AuthUser = {
-      ...userData,
-      isDemo,
-      id:
-        userData.id ||
-        (isDemo ? 'demo_user_id_123' : '11111111-1111-1111-1111-111111111111')
-    };
-
-    setCompletedView('dashboard');
-    setUser(enriched);
+    setUser(userData);
     setActiveOption('option1');
     setShowLoginToast(true);
     setTimeout(() => {
@@ -263,8 +203,6 @@ export function App() {
   };
 
   const handleLogout = async () => {
-    localStorage.removeItem('mindmitra_token');
-    localStorage.removeItem('mindmitra_user');
     if (isSupabaseConfigured()) {
       try {
         await supabase.auth.signOut();
@@ -274,7 +212,6 @@ export function App() {
     }
     setUser(null);
     setActiveOption('option1');
-    setCompletedView('dashboard');
     setShowLoginToast(false);
     setOnboardingToast(null);
     if (window.location.pathname !== '/') {
@@ -282,22 +219,19 @@ export function App() {
     }
   };
 
-  // Step 1 complete -> transition to AI Companion Chatbot onboarding
   const handleAssessmentCompleted = (record: StoredInitialAssessmentRecord) => {
     markCompleted(record);
     if (window.location.pathname !== '/companion') {
       window.history.replaceState(null, '', '/companion');
     }
-    setOnboardingToast('Assessment saved! Please complete a quick AI Companion check-in to unlock your dashboard.');
+    setOnboardingToast('Assessment complete! Please share a brief hello with your companion.');
     setTimeout(() => {
       setOnboardingToast(null);
     }, 4500);
   };
 
-  // Step 2 complete -> transition to Main Dashboard
   const handleChatbotOnboardingCompleted = () => {
     markChatbotOnboardingCompleted();
-    setCompletedView('dashboard');
     if (window.location.pathname !== '/dashboard') {
       window.history.pushState(null, '', '/dashboard');
     }
@@ -305,20 +239,6 @@ export function App() {
     setTimeout(() => {
       setOnboardingToast(null);
     }, 4000);
-  };
-
-  const handleOpenCompanionPage = () => {
-    setCompletedView('companion');
-    if (window.location.pathname !== '/companion') {
-      window.history.pushState(null, '', '/companion');
-    }
-  };
-
-  const handleBackToDashboard = () => {
-    setCompletedView('dashboard');
-    if (window.location.pathname !== '/dashboard') {
-      window.history.pushState(null, '', '/dashboard');
-    }
   };
 
   const renderMainContent = () => {
@@ -331,7 +251,7 @@ export function App() {
             </div>
             <div className="flex items-center justify-center gap-2 text-sm font-bold text-[#1B4332]">
               <Loader2 className="w-4 h-4 animate-spin text-[#2D6A4F]" />
-              <span>Restoring your sanctuary session...</span>
+              <span>Restoring your session...</span>
             </div>
           </div>
         </div>
@@ -346,15 +266,12 @@ export function App() {
             onSuccessLogin={handleSuccessLogin}
             onLogout={handleLogout}
             onNavigateHome={() => setActiveOption('option1')}
-            initialError={authCallbackError}
-            onClearInitialError={() => setAuthCallbackError(null)}
           />
         );
       }
       return <LandingPage onOpenLogin={() => setActiveOption('login')} />;
     }
 
-    // Authenticated user: verify both assessment & chatbot onboarding status before dashboard access
     if (onboardingPhase === 'idle' || onboardingPhase === 'checking') {
       return (
         <div className="min-h-screen flex items-center justify-center p-4 bg-[#f4f7f5]">
@@ -365,10 +282,10 @@ export function App() {
             <div className="space-y-1.5">
               <div className="flex items-center justify-center gap-2 text-sm font-bold text-[#1B4332]">
                 <Loader2 className="w-4 h-4 animate-spin text-[#2D6A4F]" />
-                <span>Checking your wellness onboarding status...</span>
+                <span>Preparing your wellness space...</span>
               </div>
               <p className="text-xs text-[#557B69]">
-                Verifying your account profile securely before opening your sanctuary.
+                Loading your profile and onboarding progress.
               </p>
             </div>
           </div>
@@ -388,7 +305,7 @@ export function App() {
                 Could Not Verify Onboarding Status
               </h2>
               <p className="text-xs text-slate-600 leading-relaxed">
-                {assessmentError || 'We could not reach Supabase to verify your onboarding status.'}
+                {assessmentError || 'We could not load your profile right now. Please try again.'}
               </p>
             </div>
             <div className="flex flex-col sm:flex-row gap-3 justify-center">
@@ -436,57 +353,51 @@ export function App() {
       );
     }
 
-    // Both onboarding stages completed -> route between dedicated AI Companion and Main Dashboard
-    if (completedView === 'companion') {
-      return (
-        <AICompanionPage
-          user={user}
-          isOnboarding={false}
-          assessmentRecord={assessmentRecord}
-          onCompleteOnboarding={handleChatbotOnboardingCompleted}
-          onBackToDashboard={handleBackToDashboard}
-          onLogout={handleLogout}
-        />
-      );
-    }
-
     return (
       <MindmitraDashboard
         user={user}
         onLogout={handleLogout}
         onNavigateToLogin={() => setActiveOption('login')}
-        onOpenCompanion={handleOpenCompanionPage}
       />
     );
   };
 
   return (
+    <div className="min-h-screen selection:bg-[#2D6A4F] selection:text-white">
+      {showLoginToast && user && (
+        <div className="fixed top-5 right-5 z-50 animate-fadeIn bg-[#1B4332] text-white border border-emerald-500/50 shadow-2xl rounded-2xl px-5 py-3 flex items-center gap-3 backdrop-blur-md">
+          <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+          <div className="text-xs text-slate-100">
+            Welcome back, <strong className="text-emerald-300">{user.name}</strong>
+          </div>
+          <div className="flex items-center gap-1 text-[11px] text-emerald-300 font-medium bg-emerald-950/80 px-2.5 py-0.5 rounded-full border border-emerald-500/30">
+            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+            <span>Authenticated</span>
+          </div>
+        </div>
+      )}
+
+      {onboardingToast && (
+        <div className="fixed top-5 right-5 z-50 animate-fadeIn bg-[#1B4332] text-white border border-emerald-500/50 shadow-2xl rounded-2xl px-5 py-3 flex items-center gap-2.5 backdrop-blur-md text-xs font-semibold">
+          <CheckCircle2 className="w-4 h-4 text-emerald-300 shrink-0" />
+          <span>{onboardingToast}</span>
+        </div>
+      )}
+
+      {renderMainContent()}
+
+      {/* Floating AI Companion Circle Button across the entire website once onboarding is complete */}
+      {user && onboardingPhase === 'completed' && (
+        <FloatingAICompanion user={user} />
+      )}
+    </div>
+  );
+}
+
+export function App() {
+  return (
     <LanguageProvider>
-      <div className="min-h-screen selection:bg-[#2D6A4F] selection:text-white">
-        {/* 2-Second Pop-up Session Message Toast after Login */}
-        {showLoginToast && user && (
-          <div className="fixed top-5 right-5 z-50 animate-fadeIn bg-[#1B4332] text-white border border-emerald-500/50 shadow-2xl rounded-2xl px-5 py-3 flex items-center gap-3 backdrop-blur-md">
-            <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
-            <div className="text-xs text-slate-100">
-              Active Sanctuary Session: <strong className="text-emerald-300">{user.name}</strong> ({user.email})
-            </div>
-            <div className="flex items-center gap-1 text-[11px] text-emerald-300 font-medium bg-emerald-950/80 px-2.5 py-0.5 rounded-full border border-emerald-500/30">
-              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-              <span>Authenticated</span>
-            </div>
-          </div>
-        )}
-
-        {/* Onboarding Transition Toast */}
-        {onboardingToast && (
-          <div className="fixed top-5 right-5 z-50 animate-fadeIn bg-[#1B4332] text-white border border-emerald-500/50 shadow-2xl rounded-2xl px-5 py-3 flex items-center gap-2.5 backdrop-blur-md text-xs font-semibold">
-            <CheckCircle2 className="w-4 h-4 text-emerald-300 shrink-0" />
-            <span>{onboardingToast}</span>
-          </div>
-        )}
-
-        {renderMainContent()}
-      </div>
+      <AppContent />
     </LanguageProvider>
   );
 }

@@ -52,7 +52,7 @@ const SECONDARY_TAGS = [
 ];
 
 export const MoodTrackingSection: React.FC<MoodTrackingSectionProps> = ({ user }) => {
-  const userId = user?.id || '00000000-0000-0000-0000-000000000001';
+  const userId = user?.id || '';
 
   const [moodScore, setMoodScore] = useState<number>(7);
   const [selectedPrimary, setSelectedPrimary] = useState<string>('Calmness / Equilibrium');
@@ -104,7 +104,7 @@ export const MoodTrackingSection: React.FC<MoodTrackingSectionProps> = ({ user }
       });
 
       setHistory(prev => [saved, ...prev]);
-      setSaveSuccessMsg('Your mood check-in has been saved to your sanctuary logs!');
+      setSaveSuccessMsg('Your mood check-in has been saved!');
       setPersonalNotes('');
       setTimeout(() => setSaveSuccessMsg(''), 4000);
     } catch (err) {
@@ -290,7 +290,7 @@ export const MoodTrackingSection: React.FC<MoodTrackingSectionProps> = ({ user }
             <div className="pt-2 flex items-center justify-between">
               <span className="text-[11px] text-slate-500 flex items-center gap-1">
                 <ShieldCheck className="w-3.5 h-3.5 text-[#2D6A4F]" />
-                <span>Stored Privately in Sanctuary Database</span>
+                <span>Stored Privately & Securely</span>
               </span>
 
               <button

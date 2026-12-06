@@ -12,7 +12,10 @@ import {
 } from 'lucide-react';
 import { 
   getUserPreferences, 
-  saveUserPreferencesToDb 
+  saveUserPreferencesToDb,
+  getMoodEntriesFromDb,
+  getActivityLogsFromDb,
+  getJournalEntriesFromDb
 } from '../../../services/sanctuaryDbService';
 import { useLanguage, LANGUAGES } from '../../../context/LanguageContext';
 import { clearUserConversationHistory } from '../../../services/unifiedAnalysisService';
@@ -22,7 +25,7 @@ interface SettingsSectionProps {
 }
 
 export const SettingsSection: React.FC<SettingsSectionProps> = ({ user }) => {
-  const userId = user?.id || '00000000-0000-0000-0000-000000000001';
+  const userId = user?.id || '';
   const { currentLanguage, setLanguage } = useLanguage();
 
   const [communicationStyle, setCommunicationStyle] = useState<'empathetic' | 'gentle' | 'direct' | 'reflective'>('empathetic');
@@ -55,7 +58,7 @@ export const SettingsSection: React.FC<SettingsSectionProps> = ({ user }) => {
       email_notifications: emailNotifications
     });
     setIsSaving(false);
-    setToastMsg('Preferences successfully updated in Sanctuary Database!');
+    setToastMsg('Your preferences have been updated!');
     setTimeout(() => setToastMsg(''), 4000);
   };
 
@@ -67,23 +70,29 @@ export const SettingsSection: React.FC<SettingsSectionProps> = ({ user }) => {
     }
   };
 
-  const handleExportData = () => {
+  const handleExportData = async () => {
+    const [moodEntries, activityLogs, journalEntries] = await Promise.all([
+      getMoodEntriesFromDb(userId),
+      getActivityLogsFromDb(userId),
+      getJournalEntriesFromDb(userId)
+    ]);
+
     const exportData = {
       exportDate: new Date().toISOString(),
       user: { id: userId, email: user?.email, name: user?.name },
-      moodEntries: localStorage.getItem(`mindmitra_mood_entries_${userId}`),
-      activityLogs: localStorage.getItem(`mindmitra_activity_logs_${userId}`),
-      journalEntries: localStorage.getItem(`mindmitra_journal_entries_${userId}`)
+      moodEntries,
+      activityLogs,
+      journalEntries
     };
 
     const blob = new Blob([JSON.stringify(exportData, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `mindmitra_sanctuary_export_${new Date().toISOString().split('T')[0]}.json`;
+    a.download = `mindmitra_data_export_${new Date().toISOString().split('T')[0]}.json`;
     a.click();
     URL.revokeObjectURL(url);
-    setToastMsg('Your confidential sanctuary data export has been downloaded.');
+    setToastMsg('Your personal data export has been downloaded.');
     setTimeout(() => setToastMsg(''), 3500);
   };
 
@@ -95,10 +104,10 @@ export const SettingsSection: React.FC<SettingsSectionProps> = ({ user }) => {
         <div className="space-y-1">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white border border-[#2D6A4F]/20 text-[#2D6A4F] text-xs font-bold">
             <SettingsIcon className="w-3.5 h-3.5" />
-            <span>Preferences & Sanctuary Settings</span>
+            <span>Account & Preferences</span>
           </div>
           <h2 className="text-2xl font-black text-[#1B4332] tracking-tight">
-            Personalize Your Sanctuary Experience
+            Personalize Your MindMitra Experience
           </h2>
           <p className="text-xs text-slate-600 max-w-xl">
             Configure your preferred regional language, companion communication style, reminder notifications, and private data controls.
@@ -107,7 +116,7 @@ export const SettingsSection: React.FC<SettingsSectionProps> = ({ user }) => {
 
         <div className="flex items-center gap-2 text-xs font-bold text-[#2D6A4F] bg-white px-4 py-2.5 rounded-2xl border border-slate-200 shadow-xs shrink-0">
           <ShieldCheck className="w-4 h-4 text-[#2D6A4F]" />
-          <span>Syncs with User Preferences DB</span>
+          <span>Synced with Your Account</span>
         </div>
       </div>
 
@@ -233,7 +242,7 @@ export const SettingsSection: React.FC<SettingsSectionProps> = ({ user }) => {
             <div className="p-4 rounded-2xl bg-[#fafcfb] border border-slate-200 flex items-center justify-between">
               <div>
                 <strong className="text-xs text-slate-800 block">Preferred Reminder Time</strong>
-                <span className="text-[11px] text-slate-500">Time of day for your sanctuary pause</span>
+                <span className="text-[11px] text-slate-500">Time of day for your daily check-in</span>
               </div>
               <input
                 type="time"
@@ -277,7 +286,7 @@ export const SettingsSection: React.FC<SettingsSectionProps> = ({ user }) => {
             className="px-4 py-2.5 rounded-2xl bg-white hover:bg-[#E8F5E9] border border-slate-200 text-[#2D6A4F] font-bold text-xs transition-all flex items-center justify-center gap-2 cursor-pointer shadow-xs"
           >
             <Download className="w-4 h-4" />
-            <span>Export Sanctuary Reflections (JSON)</span>
+            <span>Export My Data (JSON)</span>
           </button>
 
           <button

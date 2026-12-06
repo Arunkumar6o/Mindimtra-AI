@@ -82,19 +82,18 @@ export interface CommunityPostRecord {
   user_reacted?: string[];
 }
 
-// -------------------------------------------------------------
-// Helper to resolve user ID safely
-// -------------------------------------------------------------
-function resolveUserId(userId?: string): string {
-  if (userId && userId.trim()) return userId;
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+async function resolveAuthenticatedUid(userId?: string): Promise<string | null> {
+  if (!isSupabaseConfigured()) return null;
+  if (userId && UUID_REGEX.test(userId)) return userId;
   try {
-    const saved = localStorage.getItem('mindmitra_user');
-    if (saved) {
-      const parsed = JSON.parse(saved);
-      if (parsed.id) return parsed.id;
-    }
-  } catch (e) {}
-  return '00000000-0000-0000-0000-000000000001';
+    const { data } = await supabase.auth.getUser();
+    if (data?.user?.id) return data.user.id;
+  } catch {
+    // Ignore
+  }
+  return null;
 }
 
 // =============================================================
@@ -112,125 +111,69 @@ export async function saveMoodEntryToDb(
     notes?: string;
   }
 ): Promise<MoodEntryRecord> {
-  const uid = resolveUserId(userId);
-  const newRecord: MoodEntryRecord = {
-    id: `mood_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-    user_id: uid,
-    mood_score: Math.max(1, Math.min(10, Math.round(entry.moodScore))),
+  const uid = await resolveAuthenticatedUid(userId);
+  const nowIso = new Date().toISOString();
+  const moodScore = Math.max(1, Math.min(10, Math.round(entry.moodScore)));
+
+  if (uid) {
+    const { data, error } = await supabase
+      .from('mood_entries')
+      .insert([
+        {
+          user_id: uid,
+          mood_score: moodScore,
+          mood_label: entry.moodLabel,
+          primary_emotion: entry.primaryEmotion,
+          secondary_emotions: entry.secondaryEmotions || [],
+          triggers: entry.triggers || [],
+          notes: entry.notes || '',
+          recorded_at: nowIso
+        }
+      ])
+      .select('*')
+      .single();
+
+    if (!error && data) {
+      return data as MoodEntryRecord;
+    }
+    if (error) {
+      console.warn('Supabase mood_entries insert error:', error.message);
+    }
+  }
+
+  return {
+    id: crypto.randomUUID ? crypto.randomUUID() : `mood_${Date.now()}`,
+    user_id: uid || userId,
+    mood_score: moodScore,
     mood_label: entry.moodLabel,
     primary_emotion: entry.primaryEmotion,
     secondary_emotions: entry.secondaryEmotions || [],
     triggers: entry.triggers || [],
     notes: entry.notes || '',
-    recorded_at: new Date().toISOString()
+    recorded_at: nowIso
   };
-
-  // 1. Save to local storage for instant availability
-  const storageKey = `mindmitra_mood_entries_${uid}`;
-  try {
-    const existing: MoodEntryRecord[] = JSON.parse(localStorage.getItem(storageKey) || '[]');
-    existing.unshift(newRecord);
-    localStorage.setItem(storageKey, JSON.stringify(existing.slice(0, 100)));
-  } catch (e) {
-    console.warn('Local storage mood save note:', e);
-  }
-
-  // 2. Sync with Supabase if configured
-  if (isSupabaseConfigured()) {
-    try {
-      await supabase.from('mood_entries').insert([
-        {
-          user_id: uid,
-          mood_score: newRecord.mood_score,
-          mood_label: newRecord.mood_label,
-          primary_emotion: newRecord.primary_emotion,
-          secondary_emotions: newRecord.secondary_emotions,
-          triggers: newRecord.triggers,
-          notes: newRecord.notes,
-          recorded_at: newRecord.recorded_at
-        }
-      ]);
-    } catch (dbErr) {
-      console.warn('Supabase mood_entries insert notice:', dbErr);
-    }
-  }
-
-  return newRecord;
 }
 
 export async function getMoodEntriesFromDb(userId: string): Promise<MoodEntryRecord[]> {
-  const uid = resolveUserId(userId);
-  const storageKey = `mindmitra_mood_entries_${uid}`;
-  let records: MoodEntryRecord[] = [];
+  const uid = await resolveAuthenticatedUid(userId);
+  if (!uid) return [];
 
-  // Read local records first
   try {
-    records = JSON.parse(localStorage.getItem(storageKey) || '[]');
-  } catch (e) {}
+    const { data, error } = await supabase
+      .from('mood_entries')
+      .select('*')
+      .eq('user_id', uid)
+      .order('recorded_at', { ascending: false })
+      .limit(50);
 
-  // If Supabase configured, attempt to fetch latest and merge
-  if (isSupabaseConfigured()) {
-    try {
-      const { data, error } = await supabase
-        .from('mood_entries')
-        .select('*')
-        .eq('user_id', uid)
-        .order('recorded_at', { ascending: false })
-        .limit(30);
-
-      if (!error && data && data.length > 0) {
-        records = data as MoodEntryRecord[];
-        localStorage.setItem(storageKey, JSON.stringify(records));
-      }
-    } catch (e) {
-      console.warn('Supabase mood_entries query notice:', e);
+    if (!error && data) {
+      return data as MoodEntryRecord[];
     }
+  } catch (e) {
+    console.warn('Supabase mood_entries query notice:', e);
   }
 
-  // If no records at all, return thoughtful sample initial history
-  if (records.length === 0) {
-    const now = new Date();
-    records = [
-      {
-        id: 'seed_mood_1',
-        user_id: uid,
-        mood_score: 8,
-        mood_label: 'Calm & Content',
-        primary_emotion: 'Calmness / Equilibrium',
-        secondary_emotions: ['Joy', 'Peaceful'],
-        triggers: ['Nature Walk', 'Music'],
-        notes: 'Had a tranquil morning with mindful deep breathing and tea.',
-        recorded_at: new Date(now.getTime() - 24 * 3600 * 1000).toISOString()
-      },
-      {
-        id: 'seed_mood_2',
-        user_id: uid,
-        mood_score: 6,
-        mood_label: 'Mildly Restless',
-        primary_emotion: 'Anxiety / Stress',
-        secondary_emotions: ['Tired', 'Rushed'],
-        triggers: ['Workload', 'Deadlines'],
-        notes: 'Work was quite busy today, but took a 5-minute breather.',
-        recorded_at: new Date(now.getTime() - 48 * 3600 * 1000).toISOString()
-      },
-      {
-        id: 'seed_mood_3',
-        user_id: uid,
-        mood_score: 9,
-        mood_label: 'Joyful & Grateful',
-        primary_emotion: 'Joy / Serenity',
-        secondary_emotions: ['Gratitude', 'Energetic'],
-        triggers: ['Friends', 'Exercise'],
-        notes: 'Great conversation with loved ones and finished my daily reflection.',
-        recorded_at: new Date(now.getTime() - 72 * 3600 * 1000).toISOString()
-      }
-    ];
-    try {
-      localStorage.setItem(storageKey, JSON.stringify(records));
-    } catch (e) {}
-  }
-
-  return records;
+  return [];
 }
 
 // =============================================================
@@ -247,118 +190,115 @@ export async function saveActivityLogToDb(
     userReflection?: string;
   }
 ): Promise<ActivityLogRecord> {
-  const uid = resolveUserId(userId);
-  const newRecord: ActivityLogRecord = {
-    id: `act_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-    user_id: uid,
-    activity_slug: log.activitySlug,
-    activity_title: log.activityTitle,
-    duration_seconds: log.durationSeconds,
-    user_rating: log.userRating || 5,
-    user_reflection: log.userReflection || '',
-    completed_at: new Date().toISOString(),
-    status: 'completed'
-  };
+  const uid = await resolveAuthenticatedUid(userId);
+  const nowIso = new Date().toISOString();
 
-  const storageKey = `mindmitra_activity_logs_${uid}`;
-  try {
-    const existing: ActivityLogRecord[] = JSON.parse(localStorage.getItem(storageKey) || '[]');
-    existing.unshift(newRecord);
-    localStorage.setItem(storageKey, JSON.stringify(existing.slice(0, 100)));
-  } catch (e) {}
-
-  if (isSupabaseConfigured()) {
+  if (uid) {
     try {
-      await supabase.from('activity_logs').insert([
-        {
-          user_id: uid,
-          activity_id: log.activitySlug,
-          duration_seconds: log.durationSeconds,
-          user_rating: log.userRating || 5,
-          user_reflection: log.userReflection || '',
-          status: 'completed',
-          completed_at: newRecord.completed_at
+      // Resolve UUID activity_id from public.activities
+      let activityUuid: string | null = null;
+      const { data: exactAct } = await supabase
+        .from('activities')
+        .select('id')
+        .eq('slug', log.activitySlug)
+        .maybeSingle();
+
+      if (exactAct?.id) {
+        activityUuid = exactAct.id;
+      } else {
+        const { data: fallbackAct } = await supabase
+          .from('activities')
+          .select('id')
+          .eq('is_active', true)
+          .limit(1)
+          .maybeSingle();
+        activityUuid = fallbackAct?.id || null;
+      }
+
+      if (activityUuid) {
+        const { data, error } = await supabase
+          .from('activity_logs')
+          .insert([
+            {
+              user_id: uid,
+              activity_id: activityUuid,
+              duration_seconds: log.durationSeconds,
+              user_rating: log.userRating || 5,
+              user_reflection: log.userReflection || log.activityTitle,
+              status: 'completed',
+              started_at: nowIso,
+              completed_at: nowIso
+            }
+          ])
+          .select('*')
+          .single();
+
+        if (!error && data) {
+          return {
+            id: data.id,
+            user_id: data.user_id,
+            activity_slug: log.activitySlug,
+            activity_title: log.activityTitle,
+            duration_seconds: data.duration_seconds ?? log.durationSeconds,
+            user_rating: data.user_rating ?? log.userRating,
+            user_reflection: data.user_reflection ?? log.userReflection,
+            completed_at: data.completed_at || nowIso,
+            status: 'completed'
+          };
         }
-      ]);
+      }
     } catch (e) {
       console.warn('Supabase activity_logs insert notice:', e);
     }
   }
 
-  return newRecord;
+  return {
+    id: crypto.randomUUID ? crypto.randomUUID() : `act_${Date.now()}`,
+    user_id: uid || userId,
+    activity_slug: log.activitySlug,
+    activity_title: log.activityTitle,
+    duration_seconds: log.durationSeconds,
+    user_rating: log.userRating || 5,
+    user_reflection: log.userReflection || '',
+    completed_at: nowIso,
+    status: 'completed'
+  };
 }
 
 export async function getActivityLogsFromDb(userId: string): Promise<ActivityLogRecord[]> {
-  const uid = resolveUserId(userId);
-  const storageKey = `mindmitra_activity_logs_${uid}`;
-  let records: ActivityLogRecord[] = [];
+  const uid = await resolveAuthenticatedUid(userId);
+  if (!uid) return [];
 
   try {
-    records = JSON.parse(localStorage.getItem(storageKey) || '[]');
-  } catch (e) {}
+    const { data, error } = await supabase
+      .from('activity_logs')
+      .select('*, activities(slug, title)')
+      .eq('user_id', uid)
+      .order('completed_at', { ascending: false })
+      .limit(30);
 
-  if (isSupabaseConfigured()) {
-    try {
-      const { data, error } = await supabase
-        .from('activity_logs')
-        .select('*')
-        .eq('user_id', uid)
-        .order('completed_at', { ascending: false })
-        .limit(30);
-
-      if (!error && data && data.length > 0) {
-        records = data.map((d: any) => ({
-          id: d.id,
-          user_id: d.user_id,
-          activity_slug: d.activity_id || 'meditation',
-          activity_title: d.activity_title || 'Mindful Session',
-          duration_seconds: d.duration_seconds || 300,
-          user_rating: d.user_rating || 5,
-          user_reflection: d.user_reflection || '',
-          completed_at: d.completed_at || d.created_at || new Date().toISOString(),
-          status: d.status || 'completed'
-        }));
-        localStorage.setItem(storageKey, JSON.stringify(records));
-      }
-    } catch (e) {}
+    if (!error && data) {
+      return data.map((d: any) => ({
+        id: d.id,
+        user_id: d.user_id,
+        activity_slug: d.activities?.slug || d.activity_id || 'meditation',
+        activity_title: d.activities?.title || 'Mindful Session',
+        duration_seconds: d.duration_seconds || 300,
+        user_rating: d.user_rating || 5,
+        user_reflection: d.user_reflection || '',
+        completed_at: d.completed_at || d.created_at || new Date().toISOString(),
+        status: d.status || 'completed'
+      }));
+    }
+  } catch (e) {
+    console.warn('Supabase activity_logs query notice:', e);
   }
 
-  if (records.length === 0) {
-    const now = new Date();
-    records = [
-      {
-        id: 'act_seed_1',
-        user_id: uid,
-        activity_slug: '4-7-8-relaxing-breath',
-        activity_title: '4-7-8 Deep Relaxation Breath',
-        duration_seconds: 300,
-        user_rating: 5,
-        user_reflection: 'Felt my heart rate gently slow down and shoulders soften.',
-        completed_at: new Date(now.getTime() - 3600 * 1000 * 4).toISOString(),
-        status: 'completed'
-      },
-      {
-        id: 'act_seed_2',
-        user_id: uid,
-        activity_slug: 'box-breathing-4-4-4-4',
-        activity_title: 'Box Breathing (Sama Vritti)',
-        duration_seconds: 240,
-        user_rating: 4,
-        user_reflection: 'Regained clarity before starting my project tasks.',
-        completed_at: new Date(now.getTime() - 3600 * 1000 * 28).toISOString(),
-        status: 'completed'
-      }
-    ];
-    try {
-      localStorage.setItem(storageKey, JSON.stringify(records));
-    } catch (e) {}
-  }
-
-  return records;
+  return [];
 }
 
 // =============================================================
-// 3. JOURNAL ENTRIES
+// 3. JOURNAL ENTRIES (public.journal_entries)
 // =============================================================
 
 export async function saveJournalEntryToDb(
@@ -371,147 +311,148 @@ export async function saveJournalEntryToDb(
     tags?: string[];
   }
 ): Promise<JournalEntryRecord> {
-  const uid = resolveUserId(userId);
-  const newRecord: JournalEntryRecord = {
-    id: `jnl_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-    user_id: uid,
+  const uid = await resolveAuthenticatedUid(userId);
+  const nowIso = new Date().toISOString();
+
+  if (uid) {
+    const { data, error } = await supabase
+      .from('journal_entries')
+      .insert([
+        {
+          user_id: uid,
+          title: entry.title.trim() || 'Evening Reflection',
+          content: entry.content.trim(),
+          prompt_used: entry.promptUsed,
+          detected_emotion: entry.detectedEmotion || 'Calmness / Equilibrium',
+          tags: entry.tags || ['Reflection'],
+          created_at: nowIso
+        }
+      ])
+      .select('*')
+      .single();
+
+    if (!error && data) {
+      return data as JournalEntryRecord;
+    }
+  }
+
+  return {
+    id: crypto.randomUUID ? crypto.randomUUID() : `jnl_${Date.now()}`,
+    user_id: uid || userId,
     title: entry.title.trim() || 'Evening Reflection',
     content: entry.content.trim(),
     prompt_used: entry.promptUsed,
     detected_emotion: entry.detectedEmotion || 'Calmness / Equilibrium',
     tags: entry.tags || ['Reflection'],
-    created_at: new Date().toISOString()
+    created_at: nowIso
   };
-
-  const storageKey = `mindmitra_journal_entries_${uid}`;
-  try {
-    const existing: JournalEntryRecord[] = JSON.parse(localStorage.getItem(storageKey) || '[]');
-    existing.unshift(newRecord);
-    localStorage.setItem(storageKey, JSON.stringify(existing.slice(0, 100)));
-  } catch (e) {}
-
-  // Also record as a mood reflection in Supabase mood_entries if applicable
-  if (isSupabaseConfigured()) {
-    try {
-      await supabase.from('mood_entries').insert([
-        {
-          user_id: uid,
-          mood_score: 7,
-          mood_label: newRecord.detected_emotion || 'Reflective',
-          primary_emotion: newRecord.detected_emotion || 'Calmness / Equilibrium',
-          notes: `${newRecord.title}\n\n${newRecord.content}`,
-          recorded_at: newRecord.created_at
-        }
-      ]);
-    } catch (e) {}
-  }
-
-  return newRecord;
 }
 
 export async function getJournalEntriesFromDb(userId: string): Promise<JournalEntryRecord[]> {
-  const uid = resolveUserId(userId);
-  const storageKey = `mindmitra_journal_entries_${uid}`;
-  let records: JournalEntryRecord[] = [];
+  const uid = await resolveAuthenticatedUid(userId);
+  if (!uid) return [];
 
   try {
-    records = JSON.parse(localStorage.getItem(storageKey) || '[]');
-  } catch (e) {}
+    const { data, error } = await supabase
+      .from('journal_entries')
+      .select('*')
+      .eq('user_id', uid)
+      .order('created_at', { ascending: false })
+      .limit(50);
 
-  if (records.length === 0) {
-    const now = new Date();
-    records = [
-      {
-        id: 'seed_jnl_1',
-        user_id: uid,
-        title: 'Finding Stillness Amidst the Noise',
-        content: 'Today was intense with back-to-back tasks, but taking 3 minutes to breathe by the window brought immediate clarity. Remembering that not everything is urgent has given me space to recharge.',
-        prompt_used: 'What is one worry you can gently release for today?',
-        detected_emotion: 'Calmness / Equilibrium',
-        tags: ['Patience', 'Breathing'],
-        created_at: new Date(now.getTime() - 3600 * 1000 * 18).toISOString()
-      },
-      {
-        id: 'seed_jnl_2',
-        user_id: uid,
-        title: 'Gratitude for Small Connections',
-        content: 'Felt very grateful for the thoughtful call from a close friend today. It reminded me how much simple kindness can lift our spirits.',
-        prompt_used: 'Who or what brought comfort to your heart recently?',
-        detected_emotion: 'Joy / Serenity',
-        tags: ['Gratitude', 'Friendship'],
-        created_at: new Date(now.getTime() - 3600 * 1000 * 42).toISOString()
-      }
-    ];
-    try {
-      localStorage.setItem(storageKey, JSON.stringify(records));
-    } catch (e) {}
+    if (!error && data) {
+      return data as JournalEntryRecord[];
+    }
+  } catch (e) {
+    console.warn('Supabase journal_entries query notice:', e);
   }
 
-  return records;
+  return [];
 }
 
 // =============================================================
-// 4. WELLNESS GOALS & HABITS
+// 4. WELLNESS GOALS & HABITS (public.wellness_goals)
 // =============================================================
 
-const DEFAULT_GOALS: WellnessGoalRecord[] = [
+const DEFAULT_GOALS: Omit<WellnessGoalRecord, 'id'>[] = [
   {
-    id: 'goal_meditation',
     title: 'Daily Mindful Breathing (5 Mins)',
     category: 'mindfulness',
     target_per_week: 5,
     completed_days: [],
-    streak: 3
+    streak: 0
   },
   {
-    id: 'goal_gratitude',
     title: 'Morning Positive Affirmation',
     category: 'reflection',
     target_per_week: 7,
     completed_days: [],
-    streak: 5
+    streak: 0
   },
   {
-    id: 'goal_hydration',
     title: 'Hydration & Posture Reset Breaks',
     category: 'body',
     target_per_week: 6,
     completed_days: [],
-    streak: 2
+    streak: 0
   },
   {
-    id: 'goal_winddown',
     title: 'Screen-Free Wind-down Before Sleep',
     category: 'rest',
     target_per_week: 4,
     completed_days: [],
-    streak: 1
+    streak: 0
   }
 ];
 
 export async function getWellnessGoals(userId: string): Promise<WellnessGoalRecord[]> {
-  const uid = resolveUserId(userId);
-  const storageKey = `mindmitra_goals_${uid}`;
-  let goals: WellnessGoalRecord[] = [];
+  const uid = await resolveAuthenticatedUid(userId);
+  if (!uid) return [];
 
   try {
-    const raw = localStorage.getItem(storageKey);
-    if (raw) goals = JSON.parse(raw);
-  } catch (e) {}
+    const { data, error } = await supabase
+      .from('wellness_goals')
+      .select('*')
+      .eq('user_id', uid)
+      .order('created_at', { ascending: true });
 
-  if (!goals || goals.length === 0) {
-    const today = new Date().toISOString().split('T')[0];
-    const yesterday = new Date(Date.now() - 86400000).toISOString().split('T')[0];
-    goals = DEFAULT_GOALS.map(g => ({
-      ...g,
-      completed_days: g.streak > 2 ? [yesterday, today] : [yesterday]
-    }));
-    try {
-      localStorage.setItem(storageKey, JSON.stringify(goals));
-    } catch (e) {}
+    if (!error && data && data.length > 0) {
+      return data.map((g: any) => ({
+        id: g.id,
+        title: g.title,
+        category: g.category,
+        target_per_week: g.target_per_week,
+        completed_days: g.completed_days || [],
+        streak: g.streak || 0
+      }));
+    }
+
+    if (!error && (!data || data.length === 0)) {
+      const seedRows = DEFAULT_GOALS.map((g) => ({
+        user_id: uid,
+        ...g
+      }));
+      const { data: inserted, error: seedErr } = await supabase
+        .from('wellness_goals')
+        .insert(seedRows)
+        .select('*');
+
+      if (!seedErr && inserted) {
+        return inserted.map((g: any) => ({
+          id: g.id,
+          title: g.title,
+          category: g.category,
+          target_per_week: g.target_per_week,
+          completed_days: g.completed_days || [],
+          streak: g.streak || 0
+        }));
+      }
+    }
+  } catch (e) {
+    console.warn('Supabase wellness_goals query notice:', e);
   }
 
-  return goals;
+  return [];
 }
 
 export async function toggleGoalCompletion(
@@ -519,31 +460,31 @@ export async function toggleGoalCompletion(
   goalId: string,
   dateStr?: string
 ): Promise<WellnessGoalRecord[]> {
-  const uid = resolveUserId(userId);
-  const storageKey = `mindmitra_goals_${uid}`;
+  const uid = await resolveAuthenticatedUid(userId);
   const targetDate = dateStr || new Date().toISOString().split('T')[0];
 
-  const goals = await getWellnessGoals(uid);
-  const updated = goals.map(g => {
-    if (g.id !== goalId) return g;
-    const isDone = g.completed_days.includes(targetDate);
-    const newCompleted = isDone
-      ? g.completed_days.filter(d => d !== targetDate)
-      : [...g.completed_days, targetDate];
+  const goals = await getWellnessGoals(userId);
+  const target = goals.find((g) => g.id === goalId);
+  if (!uid || !target) return goals;
 
-    const newStreak = isDone ? Math.max(0, g.streak - 1) : g.streak + 1;
-    return {
-      ...g,
+  const isDone = target.completed_days.includes(targetDate);
+  const newCompleted = isDone
+    ? target.completed_days.filter((d) => d !== targetDate)
+    : [...target.completed_days, targetDate];
+  const newStreak = isDone ? Math.max(0, target.streak - 1) : target.streak + 1;
+
+  await supabase
+    .from('wellness_goals')
+    .update({
       completed_days: newCompleted,
       streak: newStreak
-    };
-  });
+    })
+    .eq('id', goalId)
+    .eq('user_id', uid);
 
-  try {
-    localStorage.setItem(storageKey, JSON.stringify(updated));
-  } catch (e) {}
-
-  return updated;
+  return goals.map((g) =>
+    g.id === goalId ? { ...g, completed_days: newCompleted, streak: newStreak } : g
+  );
 }
 
 export async function addCustomWellnessGoal(
@@ -552,76 +493,46 @@ export async function addCustomWellnessGoal(
   category: 'mindfulness' | 'body' | 'reflection' | 'rest',
   targetPerWeek: number
 ): Promise<WellnessGoalRecord[]> {
-  const uid = resolveUserId(userId);
-  const storageKey = `mindmitra_goals_${uid}`;
-  const goals = await getWellnessGoals(uid);
+  const uid = await resolveAuthenticatedUid(userId);
+  if (!uid) return [];
 
-  const newGoal: WellnessGoalRecord = {
-    id: `goal_${Date.now()}`,
-    title: title.trim(),
-    category,
-    target_per_week: targetPerWeek,
-    completed_days: [],
-    streak: 0
-  };
+  await supabase.from('wellness_goals').insert([
+    {
+      user_id: uid,
+      title: title.trim(),
+      category,
+      target_per_week: targetPerWeek,
+      completed_days: [],
+      streak: 0
+    }
+  ]);
 
-  const updated = [...goals, newGoal];
-  try {
-    localStorage.setItem(storageKey, JSON.stringify(updated));
-  } catch (e) {}
-
-  return updated;
+  return getWellnessGoals(uid);
 }
 
 // =============================================================
-// 5. APPOINTMENTS & SANCTUARY CALENDAR
+// 5. APPOINTMENTS & SANCTUARY CALENDAR (public.appointments)
 // =============================================================
 
-const INITIAL_APPOINTMENTS: AppointmentRecord[] = [
-  {
-    id: 'apt_1',
-    title: 'Mindful Stress Reduction Session',
-    provider_name: 'Dr. Sarah Jenkins',
-    provider_role: 'Licensed Clinical Psychologist',
-    appointment_date: 'Tomorrow',
-    appointment_time: '10:30 AM',
-    type: 'therapy',
-    status: 'confirmed',
-    notes: 'Bi-weekly cognitive check-in and grounding review.',
-    meeting_link: 'https://meet.mindmitra.ai/sanctuary-101'
-  },
-  {
-    id: 'apt_2',
-    title: 'Weekly Calm Collective Circle',
-    provider_name: 'MindMitra Community Facilitator',
-    provider_role: 'Certified Breathwork Coach',
-    appointment_date: 'Thursday',
-    appointment_time: '06:00 PM',
-    type: 'meditation_circle',
-    status: 'confirmed',
-    notes: 'Group gentle breathwork and calming reflections.',
-    meeting_link: 'https://meet.mindmitra.ai/circle-evening'
-  }
-];
-
 export async function getAppointments(userId: string): Promise<AppointmentRecord[]> {
-  const uid = resolveUserId(userId);
-  const storageKey = `mindmitra_appointments_${uid}`;
-  let appointments: AppointmentRecord[] = [];
+  const uid = await resolveAuthenticatedUid(userId);
+  if (!uid) return [];
 
   try {
-    const raw = localStorage.getItem(storageKey);
-    if (raw) appointments = JSON.parse(raw);
-  } catch (e) {}
+    const { data, error } = await supabase
+      .from('appointments')
+      .select('*')
+      .eq('user_id', uid)
+      .order('created_at', { ascending: false });
 
-  if (!appointments || appointments.length === 0) {
-    appointments = INITIAL_APPOINTMENTS;
-    try {
-      localStorage.setItem(storageKey, JSON.stringify(appointments));
-    } catch (e) {}
+    if (!error && data) {
+      return data as AppointmentRecord[];
+    }
+  } catch (e) {
+    console.warn('Supabase appointments query notice:', e);
   }
 
-  return appointments;
+  return [];
 }
 
 export async function bookNewAppointment(
@@ -636,93 +547,73 @@ export async function bookNewAppointment(
     notes?: string;
   }
 ): Promise<AppointmentRecord[]> {
-  const uid = resolveUserId(userId);
-  const storageKey = `mindmitra_appointments_${uid}`;
-  const existing = await getAppointments(uid);
+  const uid = await resolveAuthenticatedUid(userId);
+  if (!uid) return [];
 
-  const newApt: AppointmentRecord = {
-    id: `apt_${Date.now()}`,
-    title: appointment.title.trim(),
-    provider_name: appointment.providerName.trim(),
-    provider_role: appointment.providerRole.trim(),
-    appointment_date: appointment.date,
-    appointment_time: appointment.time,
-    type: appointment.type,
-    status: 'confirmed',
-    notes: appointment.notes || '',
-    meeting_link: 'https://meet.mindmitra.ai/session-join'
-  };
+  await supabase.from('appointments').insert([
+    {
+      user_id: uid,
+      title: appointment.title.trim(),
+      provider_name: appointment.providerName.trim(),
+      provider_role: appointment.providerRole.trim(),
+      appointment_date: appointment.date,
+      appointment_time: appointment.time,
+      type: appointment.type,
+      status: 'confirmed',
+      notes: appointment.notes || '',
+      meeting_link: 'https://meet.mindmitra.ai/session-join'
+    }
+  ]);
 
-  const updated = [newApt, ...existing];
-  try {
-    localStorage.setItem(storageKey, JSON.stringify(updated));
-  } catch (e) {}
-
-  return updated;
+  return getAppointments(uid);
 }
 
-export async function cancelAppointment(userId: string, appointmentId: string): Promise<AppointmentRecord[]> {
-  const uid = resolveUserId(userId);
-  const storageKey = `mindmitra_appointments_${uid}`;
-  const existing = await getAppointments(uid);
-  const updated = existing.filter(a => a.id !== appointmentId);
-  try {
-    localStorage.setItem(storageKey, JSON.stringify(updated));
-  } catch (e) {}
-  return updated;
+export async function cancelAppointment(
+  userId: string,
+  appointmentId: string
+): Promise<AppointmentRecord[]> {
+  const uid = await resolveAuthenticatedUid(userId);
+  if (!uid) return [];
+
+  await supabase
+    .from('appointments')
+    .delete()
+    .eq('id', appointmentId)
+    .eq('user_id', uid);
+
+  return getAppointments(uid);
 }
 
 // =============================================================
-// 6. COMMUNITY SANCTUARY POSTS
+// 6. COMMUNITY SANCTUARY POSTS (public.community_posts)
 // =============================================================
-
-const INITIAL_COMMUNITY_POSTS: CommunityPostRecord[] = [
-  {
-    id: 'post_1',
-    author_alias: 'CalmRivers',
-    title: 'Recognizing burnout before it overwhelms you',
-    content: 'For months I kept pushing past exhaustion thinking tomorrow would be better. Yesterday I finally stepped away from my laptop, practiced Box Breathing for 5 minutes, and slept early. It made a world of difference.',
-    tag: 'Burnout Relief',
-    timestamp: '2 hours ago',
-    reactions: { warmth: 18, support: 14, gratitude: 9 }
-  },
-  {
-    id: 'post_2',
-    author_alias: 'MorningBloom',
-    title: 'A gentle reminder to celebrate micro-wins',
-    content: 'Even getting out of bed, drinking a glass of water, and taking three conscious breaths is a meaningful victory on tough days. You do not have to conquer everything all at once.',
-    tag: 'Daily Encouragement',
-    timestamp: '5 hours ago',
-    reactions: { warmth: 34, support: 22, gratitude: 16 }
-  },
-  {
-    id: 'post_3',
-    author_alias: 'QuietSeeker',
-    title: 'The 4-7-8 breathing technique really works for night anxiety',
-    content: 'Whenever racing thoughts hit around midnight, doing 4 cycles of 4-7-8 breath calms my chest tightness within minutes. Sharing in case someone else is having a restless evening.',
-    tag: 'Sleep & Night Calm',
-    timestamp: 'Yesterday',
-    reactions: { warmth: 27, support: 19, gratitude: 24 }
-  }
-];
 
 export async function getCommunityPosts(): Promise<CommunityPostRecord[]> {
-  const storageKey = 'mindmitra_community_posts';
-  let posts: CommunityPostRecord[] = [];
+  if (!isSupabaseConfigured()) return [];
 
   try {
-    const raw = localStorage.getItem(storageKey);
-    if (raw) posts = JSON.parse(raw);
-  } catch (e) {}
+    const { data, error } = await supabase
+      .from('community_posts')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .limit(50);
 
-  if (!posts || posts.length === 0) {
-    posts = INITIAL_COMMUNITY_POSTS;
-    try {
-      localStorage.setItem(storageKey, JSON.stringify(posts));
-    } catch (e) {}
+    if (!error && data) {
+      return data.map((p: any) => ({
+        id: p.id,
+        author_alias: p.author_alias || 'MindfulCompanion',
+        title: p.title,
+        content: p.content,
+        tag: p.tag || 'Reflections',
+        timestamp: new Date(p.created_at).toLocaleString(),
+        reactions: p.reactions || { warmth: 0, support: 0, gratitude: 0 }
+      }));
+    }
+  } catch (e) {
+    console.warn('Supabase community_posts query notice:', e);
   }
 
-  return posts;
+  return [];
 }
 
 export async function addCommunityPost(post: {
@@ -731,50 +622,49 @@ export async function addCommunityPost(post: {
   content: string;
   tag: string;
 }): Promise<CommunityPostRecord[]> {
-  const storageKey = 'mindmitra_community_posts';
-  const existing = await getCommunityPosts();
+  const uid = await resolveAuthenticatedUid();
+  if (!uid) return [];
 
-  const newPost: CommunityPostRecord = {
-    id: `post_${Date.now()}`,
-    author_alias: post.authorAlias?.trim() || 'MindfulCompanion',
-    title: post.title.trim(),
-    content: post.content.trim(),
-    tag: post.tag || 'Reflections',
-    timestamp: 'Just now',
-    reactions: { warmth: 1, support: 1, gratitude: 0 }
-  };
+  await supabase.from('community_posts').insert([
+    {
+      user_id: uid,
+      author_alias: post.authorAlias?.trim() || 'MindfulCompanion',
+      title: post.title.trim(),
+      content: post.content.trim(),
+      tag: post.tag || 'Reflections',
+      reactions: { warmth: 0, support: 0, gratitude: 0 }
+    }
+  ]);
 
-  const updated = [newPost, ...existing];
-  try {
-    localStorage.setItem(storageKey, JSON.stringify(updated));
-  } catch (e) {}
-
-  return updated;
+  return getCommunityPosts();
 }
 
 export async function reactToCommunityPost(
   postId: string,
   reaction: 'warmth' | 'support' | 'gratitude'
 ): Promise<CommunityPostRecord[]> {
-  const storageKey = 'mindmitra_community_posts';
-  const existing = await getCommunityPosts();
+  if (!isSupabaseConfigured()) return [];
 
-  const updated = existing.map(p => {
-    if (p.id !== postId) return p;
-    return {
-      ...p,
-      reactions: {
-        ...p.reactions,
-        [reaction]: p.reactions[reaction] + 1
-      }
+  const { data: post } = await supabase
+    .from('community_posts')
+    .select('reactions')
+    .eq('id', postId)
+    .maybeSingle();
+
+  if (post) {
+    const currentReactions = (post as any).reactions || { warmth: 0, support: 0, gratitude: 0 };
+    const updatedReactions = {
+      ...currentReactions,
+      [reaction]: (currentReactions[reaction] || 0) + 1
     };
-  });
 
-  try {
-    localStorage.setItem(storageKey, JSON.stringify(updated));
-  } catch (e) {}
+    await supabase
+      .from('community_posts')
+      .update({ reactions: updatedReactions })
+      .eq('id', postId);
+  }
 
-  return updated;
+  return getCommunityPosts();
 }
 
 // =============================================================
@@ -782,8 +672,7 @@ export async function reactToCommunityPost(
 // =============================================================
 
 export async function getUserPreferences(userId: string): Promise<UserPreferencesRecord> {
-  const uid = resolveUserId(userId);
-  const storageKey = `mindmitra_preferences_${uid}`;
+  const uid = await resolveAuthenticatedUid(userId);
 
   const defaultPrefs: UserPreferencesRecord = {
     preferred_language: 'en',
@@ -795,33 +684,28 @@ export async function getUserPreferences(userId: string): Promise<UserPreference
     theme: 'light'
   };
 
+  if (!uid) return defaultPrefs;
+
   try {
-    const raw = localStorage.getItem(storageKey);
-    if (raw) return { ...defaultPrefs, ...JSON.parse(raw) };
-  } catch (e) {}
+    const { data, error } = await supabase
+      .from('user_preferences')
+      .select('*')
+      .eq('user_id', uid)
+      .maybeSingle();
 
-  if (isSupabaseConfigured()) {
-    try {
-      const { data, error } = await supabase
-        .from('user_preferences')
-        .select('*')
-        .eq('user_id', uid)
-        .single();
-
-      if (!error && data) {
-        const mapped: UserPreferencesRecord = {
-          preferred_language: data.preferred_language || 'en',
-          communication_style: data.communication_style || 'empathetic',
-          daily_reminder_enabled: data.daily_reminder_enabled ?? true,
-          daily_reminder_time: data.daily_reminder_time || '09:00',
-          push_notifications: data.push_notifications ?? true,
-          email_notifications: data.email_notifications ?? false,
-          theme: data.theme || 'light'
-        };
-        localStorage.setItem(storageKey, JSON.stringify(mapped));
-        return mapped;
-      }
-    } catch (e) {}
+    if (!error && data) {
+      return {
+        preferred_language: data.preferred_language || 'en',
+        communication_style: data.communication_style || 'empathetic',
+        daily_reminder_enabled: data.daily_reminder_enabled ?? true,
+        daily_reminder_time: data.daily_reminder_time || '09:00',
+        push_notifications: data.push_notifications ?? true,
+        email_notifications: data.email_notifications ?? false,
+        theme: data.theme || 'light'
+      };
+    }
+  } catch (e) {
+    console.warn('Supabase user_preferences query notice:', e);
   }
 
   return defaultPrefs;
@@ -831,29 +715,27 @@ export async function saveUserPreferencesToDb(
   userId: string,
   prefs: Partial<UserPreferencesRecord>
 ): Promise<UserPreferencesRecord> {
-  const uid = resolveUserId(userId);
-  const storageKey = `mindmitra_preferences_${uid}`;
-  const current = await getUserPreferences(uid);
+  const uid = await resolveAuthenticatedUid(userId);
+  const current = await getUserPreferences(userId);
   const updated = { ...current, ...prefs };
 
-  try {
-    localStorage.setItem(storageKey, JSON.stringify(updated));
-  } catch (e) {}
-
-  if (isSupabaseConfigured()) {
+  if (uid) {
     try {
-      await supabase.from('user_preferences').upsert([
-        {
-          user_id: uid,
-          preferred_language: updated.preferred_language,
-          communication_style: updated.communication_style,
-          daily_reminder_enabled: updated.daily_reminder_enabled,
-          daily_reminder_time: updated.daily_reminder_time,
-          push_notifications: updated.push_notifications,
-          email_notifications: updated.email_notifications,
-          theme: updated.theme
-        }
-      ]);
+      await supabase.from('user_preferences').upsert(
+        [
+          {
+            user_id: uid,
+            preferred_language: updated.preferred_language,
+            communication_style: updated.communication_style,
+            daily_reminder_enabled: updated.daily_reminder_enabled,
+            daily_reminder_time: updated.daily_reminder_time,
+            push_notifications: updated.push_notifications,
+            email_notifications: updated.email_notifications,
+            theme: updated.theme
+          }
+        ],
+        { onConflict: 'user_id' }
+      );
     } catch (e) {
       console.warn('Supabase user_preferences upsert note:', e);
     }

@@ -1,4 +1,4 @@
-import { supabase, isSupabaseConfigured, DEMO_USER } from '../lib/supabase';
+import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import {
   INITIAL_ASSESSMENT_VERSION,
   WHO5_OPTIONS,
@@ -11,10 +11,6 @@ import {
   type WHO5CalculatedScore,
   type WHO5ResponsesMap
 } from '../types/assessment';
-
-const DRAFT_STORAGE_PREFIX = 'mindmitra_initial_assessment_draft_';
-const DEMO_COMPLETION_PREFIX = 'mindmitra_demo_assessment_completed_';
-const DEMO_CHATBOT_ONBOARDING_PREFIX = 'mindmitra_demo_chatbot_onboarding_completed_';
 
 export interface AssessmentDraftState {
   currentStep: AssessmentStepNumber;
@@ -176,81 +172,10 @@ export function validateAllAssessmentSteps(data: InitialAssessmentFormData): {
 }
 
 // ============================================================================
-// Draft Persistence (In-Progress Only — Never Treated as Completed)
-// ============================================================================
-
-export function saveAssessmentDraft(
-  userId: string,
-  currentStep: AssessmentStepNumber,
-  data: InitialAssessmentFormData
-): void {
-  if (!userId) return;
-  try {
-    const payload: AssessmentDraftState = {
-      currentStep,
-      data,
-      updatedAt: new Date().toISOString()
-    };
-    localStorage.setItem(`${DRAFT_STORAGE_PREFIX}${userId}`, JSON.stringify(payload));
-  } catch {
-    // Ignore storage quota errors
-  }
-}
-
-export function loadAssessmentDraft(
-  userId: string,
-  fallbackLanguage = 'en'
-): AssessmentDraftState | null {
-  if (!userId) return null;
-  try {
-    const raw = localStorage.getItem(`${DRAFT_STORAGE_PREFIX}${userId}`);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<AssessmentDraftState>;
-    const defaults = createInitialAssessmentFormData(fallbackLanguage);
-    const step =
-      parsed.currentStep && [1, 2, 3, 4, 5].includes(parsed.currentStep)
-        ? (parsed.currentStep as AssessmentStepNumber)
-        : 1;
-
-    return {
-      currentStep: step,
-      updatedAt: parsed.updatedAt || new Date().toISOString(),
-      data: {
-        generalDetails: { ...defaults.generalDetails, ...parsed.data?.generalDetails },
-        physicalWellbeing: { ...defaults.physicalWellbeing, ...parsed.data?.physicalWellbeing },
-        who5Responses: { ...defaults.who5Responses, ...parsed.data?.who5Responses },
-        selfAnalysis: { ...defaults.selfAnalysis, ...parsed.data?.selfAnalysis },
-        wellnessPreferences: { ...defaults.wellnessPreferences, ...parsed.data?.wellnessPreferences }
-      }
-    };
-  } catch {
-    return null;
-  }
-}
-
-export function clearAssessmentDraft(userId: string): void {
-  if (!userId) return;
-  try {
-    localStorage.removeItem(`${DRAFT_STORAGE_PREFIX}${userId}`);
-  } catch {
-    // Ignore
-  }
-}
-
-// ============================================================================
-// Helpers for Auth Session & Demo Mode Detection
+// Helpers for Supabase Auth Session
 // ============================================================================
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-function isDemoAccount(user: AuthUser | null): boolean {
-  if (!user) return false;
-  return Boolean(
-    user.isDemo ||
-      user.email.toLowerCase() === DEMO_USER.email.toLowerCase() ||
-      user.id === 'demo_user_id_123'
-  );
-}
 
 async function resolveSupabaseAuthUserId(user: AuthUser): Promise<string | null> {
   if (!isSupabaseConfigured()) return null;
@@ -268,8 +193,176 @@ async function resolveSupabaseAuthUserId(user: AuthUser): Promise<string | null>
   return null;
 }
 
+async function ensureProfileExists(authUid: string, user: AuthUser): Promise<string | null> {
+  const { data: profileRow, error: profileReadError } = await supabase
+    .from('profiles')
+    .select('id')
+    .eq('id', authUid)
+    .maybeSingle();
+
+  if (!profileReadError && !profileRow) {
+    const { error: profileInsertErr } = await supabase.from('profiles').insert([
+      {
+        id: authUid,
+        email: user.email,
+        display_name: user.name || user.email.split('@')[0] || 'MindMitra Friend'
+      }
+    ]);
+    if (profileInsertErr && profileInsertErr.code !== '23505') {
+      return profileInsertErr.message;
+    }
+  }
+  return null;
+}
+
+async function resolveAssessmentTemplates(): Promise<{
+  targetTemplateId: string | null;
+  who5TemplateId: string | null;
+  error?: string;
+}> {
+  const { data: templates, error: templateErr } = await supabase
+    .from('assessment_templates')
+    .select('id, slug')
+    .in('slug', ['initial-wellness-assessment', 'who-5-wellbeing']);
+
+  if (templateErr) {
+    return {
+      targetTemplateId: null,
+      who5TemplateId: null,
+      error: `Unable to load assessment template from Supabase: ${templateErr.message}`
+    };
+  }
+
+  const initialTemplate = templates?.find((t: any) => t.slug === 'initial-wellness-assessment');
+  const who5Template = templates?.find((t: any) => t.slug === 'who-5-wellbeing');
+  const targetTemplateId = initialTemplate?.id || who5Template?.id || null;
+
+  if (!targetTemplateId) {
+    return {
+      targetTemplateId: null,
+      who5TemplateId: null,
+      error: 'Assessment templates are not initialized in Supabase. Please run migrations 018 and 021.'
+    };
+  }
+
+  return {
+    targetTemplateId,
+    who5TemplateId: who5Template?.id || null
+  };
+}
+
 // ============================================================================
-// Authoritative Assessment Status Check (Supabase First)
+// In-Progress Draft Persistence in Supabase (public.user_assessments)
+// ============================================================================
+
+export async function saveAssessmentDraft(
+  user: AuthUser,
+  currentStep: AssessmentStepNumber,
+  data: InitialAssessmentFormData
+): Promise<void> {
+  if (!isSupabaseConfigured()) return;
+
+  const authUid = await resolveSupabaseAuthUserId(user);
+  if (!authUid) return;
+
+  try {
+    await ensureProfileExists(authUid, user);
+
+    const { data: existingDraft } = await supabase
+      .from('user_assessments')
+      .select('id')
+      .eq('user_id', authUid)
+      .eq('assessment_type', 'initial_onboarding')
+      .eq('status', 'in_progress')
+      .order('updated_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    const draftCustomPayload = {
+      currentStep,
+      ...data
+    };
+
+    if (existingDraft?.id) {
+      await supabase
+        .from('user_assessments')
+        .update({
+          who5_responses: data.who5Responses,
+          custom_responses: draftCustomPayload
+        })
+        .eq('id', existingDraft.id);
+      return;
+    }
+
+    const { targetTemplateId } = await resolveAssessmentTemplates();
+    if (!targetTemplateId) return;
+
+    await supabase.from('user_assessments').insert([
+      {
+        user_id: authUid,
+        template_id: targetTemplateId,
+        total_score: 0,
+        score_category: 'in_progress',
+        summary: `In-progress onboarding draft (Step ${currentStep})`,
+        assessment_type: 'initial_onboarding',
+        assessment_version: INITIAL_ASSESSMENT_VERSION,
+        status: 'in_progress',
+        who5_responses: data.who5Responses,
+        custom_responses: draftCustomPayload
+      }
+    ]);
+  } catch {
+    // Non-blocking draft persistence
+  }
+}
+
+export async function loadAssessmentDraft(
+  user: AuthUser,
+  fallbackLanguage = 'en'
+): Promise<AssessmentDraftState | null> {
+  if (!isSupabaseConfigured()) return null;
+
+  const authUid = await resolveSupabaseAuthUserId(user);
+  if (!authUid) return null;
+
+  try {
+    const { data: row, error } = await supabase
+      .from('user_assessments')
+      .select('who5_responses, custom_responses, updated_at')
+      .eq('user_id', authUid)
+      .eq('assessment_type', 'initial_onboarding')
+      .eq('status', 'in_progress')
+      .order('updated_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (error || !row) return null;
+
+    const defaults = createInitialAssessmentFormData(fallbackLanguage);
+    const custom = (row as any).custom_responses || {};
+    const step =
+      custom.currentStep && [1, 2, 3, 4, 5].includes(custom.currentStep)
+        ? (custom.currentStep as AssessmentStepNumber)
+        : 1;
+
+    return {
+      currentStep: step,
+      updatedAt: (row as any).updated_at || new Date().toISOString(),
+      data: {
+        generalDetails: { ...defaults.generalDetails, ...custom.generalDetails },
+        physicalWellbeing: { ...defaults.physicalWellbeing, ...custom.physicalWellbeing },
+        who5Responses: { ...defaults.who5Responses, ...(row as any).who5_responses },
+        selfAnalysis: { ...defaults.selfAnalysis, ...custom.selfAnalysis },
+        wellnessPreferences: { ...defaults.wellnessPreferences, ...custom.wellnessPreferences }
+      }
+    };
+  } catch {
+    return null;
+  }
+}
+
+// ============================================================================
+// Authoritative Assessment Status Check (Supabase Only)
 // ============================================================================
 
 export async function checkInitialAssessmentStatus(user: AuthUser): Promise<{
@@ -281,18 +374,12 @@ export async function checkInitialAssessmentStatus(user: AuthUser): Promise<{
     return { completed: false, record: null };
   }
 
-  // Local Demo User / Unconfigured Supabase mode
-  if (!isSupabaseConfigured() || isDemoAccount(user)) {
-    const key = `${DEMO_COMPLETION_PREFIX}${user.id || user.email}`;
-    try {
-      const raw = localStorage.getItem(key);
-      if (raw) {
-        return { completed: true, record: JSON.parse(raw) as StoredInitialAssessmentRecord };
-      }
-    } catch {
-      // Ignore parse errors
-    }
-    return { completed: false, record: null };
+  if (!isSupabaseConfigured()) {
+    return {
+      completed: false,
+      record: null,
+      error: 'Supabase is not configured. Please check your environment configuration.'
+    };
   }
 
   const authUid = await resolveSupabaseAuthUserId(user);
@@ -304,7 +391,6 @@ export async function checkInitialAssessmentStatus(user: AuthUser): Promise<{
     };
   }
 
-  // Primary query against Migration 021 extended columns
   const { data, error } = await supabase
     .from('user_assessments')
     .select(
@@ -337,7 +423,6 @@ export async function checkInitialAssessmentStatus(user: AuthUser): Promise<{
     return { completed: false, record: null };
   }
 
-  // Fallback query if Migration 021 columns have not yet been applied to remote Supabase (only 009 schema exists)
   if (error.code === '42703' || error.message?.includes('column')) {
     const { data: legacyData, error: legacyError } = await supabase
       .from('user_assessments')
@@ -400,7 +485,6 @@ export async function submitInitialAssessment(
   record?: StoredInitialAssessmentRecord;
   error?: string;
 }> {
-  // 1. Validate all 5 steps
   const validationError = validateAllAssessmentSteps(formData);
   if (validationError) {
     return {
@@ -409,7 +493,6 @@ export async function submitInitialAssessment(
     };
   }
 
-  // 2. Calculate WHO-5 raw score (0–25) & percentage (0–100) separately from custom questions
   let who5Score: WHO5CalculatedScore;
   try {
     who5Score = calculateWHO5Score(formData.who5Responses);
@@ -417,6 +500,21 @@ export async function submitInitialAssessment(
     return {
       success: false,
       error: err.message || 'Invalid WHO-5 responses.'
+    };
+  }
+
+  if (!isSupabaseConfigured()) {
+    return {
+      success: false,
+      error: 'Supabase is not configured. Cannot save assessment.'
+    };
+  }
+
+  const authUid = await resolveSupabaseAuthUserId(user);
+  if (!authUid) {
+    return {
+      success: false,
+      error: 'Your Supabase session is inactive or expired. Please sign in again before submitting.'
     };
   }
 
@@ -440,139 +538,87 @@ export async function submitInitialAssessment(
 
   const completedAt = new Date().toISOString();
 
-  // Demo account / unconfigured Supabase fallback
-  if (!isSupabaseConfigured() || isDemoAccount(user)) {
-    const demoUid = user.id || user.email;
-    const demoRecord: StoredInitialAssessmentRecord = {
-      id: `demo_assess_${Date.now()}`,
-      userId: demoUid,
-      assessmentVersion: INITIAL_ASSESSMENT_VERSION,
-      who5RawScore: who5Score.rawScore,
-      who5Percentage: who5Score.percentage,
-      scoreCategory: who5Score.category,
-      completedAt,
-      customResponses: customResponsesPayload
-    };
-
-    try {
-      localStorage.setItem(`${DEMO_COMPLETION_PREFIX}${demoUid}`, JSON.stringify(demoRecord));
-      clearAssessmentDraft(demoUid);
-    } catch {
-      return {
-        success: false,
-        error: 'Could not save assessment locally. Please check browser storage permissions.'
-      };
-    }
-
-    return { success: true, record: demoRecord };
-  }
-
-  // 3. Authenticated Supabase User — Supabase is strictly authoritative
-  const authUid = await resolveSupabaseAuthUserId(user);
-  if (!authUid) {
-    return {
-      success: false,
-      error: 'Your Supabase session is inactive or expired. Please sign in again before submitting.'
-    };
-  }
-
   try {
-    // 3a. Prevent duplicate initial submissions
+    // 1. Prevent duplicate completed initial submissions
     const existingStatus = await checkInitialAssessmentStatus(user);
     if (existingStatus.error) {
       return { success: false, error: existingStatus.error };
     }
     if (existingStatus.completed && existingStatus.record) {
-      clearAssessmentDraft(user.id || authUid);
       return { success: true, record: existingStatus.record };
     }
 
-    // 3b. Ensure public.profiles row exists (FK requirement on user_assessments.user_id)
-    const { data: profileRow, error: profileReadError } = await supabase
-      .from('profiles')
-      .select('id')
-      .eq('id', authUid)
-      .maybeSingle();
-
-    if (!profileReadError && !profileRow) {
-      const { error: profileInsertErr } = await supabase.from('profiles').insert([
-        {
-          id: authUid,
-          email: user.email,
-          display_name: user.name || user.email.split('@')[0] || 'MindMitra Friend'
-        }
-      ]);
-      if (profileInsertErr && profileInsertErr.code !== '23505') {
-        return {
-          success: false,
-          error: `Profile initialization failed: ${profileInsertErr.message}`
-        };
-      }
-    }
-
-    // 3c. Resolve Assessment Template (prefer initial-wellness-assessment, fallback to who-5-wellbeing)
-    const { data: templates, error: templateErr } = await supabase
-      .from('assessment_templates')
-      .select('id, slug')
-      .in('slug', ['initial-wellness-assessment', 'who-5-wellbeing']);
-
-    if (templateErr) {
+    // 2. Ensure public.profiles row exists
+    const profileErrMsg = await ensureProfileExists(authUid, user);
+    if (profileErrMsg) {
       return {
         success: false,
-        error: `Unable to load assessment template from Supabase: ${templateErr.message}`
+        error: `Profile initialization failed: ${profileErrMsg}`
       };
     }
 
-    const initialTemplate = templates?.find((t: any) => t.slug === 'initial-wellness-assessment');
-    const who5Template = templates?.find((t: any) => t.slug === 'who-5-wellbeing');
-    const targetTemplateId = initialTemplate?.id || who5Template?.id;
-
+    // 3. Resolve Assessment Templates
+    const { targetTemplateId, who5TemplateId, error: tplErr } = await resolveAssessmentTemplates();
     if (!targetTemplateId) {
       return {
         success: false,
-        error:
-          'Assessment templates are not initialized in Supabase. Please run migrations 018 and 021.'
+        error: tplErr || 'Assessment template not found in Supabase.'
       };
     }
 
-    // 3d. Insert into public.user_assessments
+    // 4. Promote existing in-progress draft row (if present) or insert new completed record
     const summaryText = `Initial Wellness Assessment v${INITIAL_ASSESSMENT_VERSION} — WHO-5: ${who5Score.rawScore}/25 (${who5Score.percentage}%, ${who5Score.category})`;
 
-    let insertedAssessmentId = '';
-    const { data: insertedRow, error: insertError } = await supabase
+    const { data: existingDraft } = await supabase
       .from('user_assessments')
-      .insert([
-        {
-          user_id: authUid,
-          template_id: targetTemplateId,
-          total_score: who5Score.rawScore,
-          score_category: who5Score.category,
-          summary: summaryText,
-          completed_at: completedAt,
-          assessment_type: 'initial_onboarding',
-          assessment_version: INITIAL_ASSESSMENT_VERSION,
-          status: 'completed',
-          who5_raw_score: who5Score.rawScore,
-          who5_percentage: who5Score.percentage,
-          who5_responses: who5StructuredResponses,
-          custom_responses: customResponsesPayload
-        }
-      ])
-      .select('id, completed_at')
-      .single();
+      .select('id')
+      .eq('user_id', authUid)
+      .eq('assessment_type', 'initial_onboarding')
+      .eq('status', 'in_progress')
+      .order('updated_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
 
-    if (insertError) {
-      // Handle unique constraint race condition (duplicate initial submission)
-      if (insertError.code === '23505') {
+    let insertedAssessmentId = '';
+
+    const completedPayload = {
+      user_id: authUid,
+      template_id: targetTemplateId,
+      total_score: who5Score.rawScore,
+      score_category: who5Score.category,
+      summary: summaryText,
+      completed_at: completedAt,
+      assessment_type: 'initial_onboarding',
+      assessment_version: INITIAL_ASSESSMENT_VERSION,
+      status: 'completed',
+      who5_raw_score: who5Score.rawScore,
+      who5_percentage: who5Score.percentage,
+      who5_responses: who5StructuredResponses,
+      custom_responses: customResponsesPayload
+    };
+
+    const { data: savedRow, error: saveError } = existingDraft?.id
+      ? await supabase
+          .from('user_assessments')
+          .update(completedPayload)
+          .eq('id', existingDraft.id)
+          .select('id, completed_at')
+          .single()
+      : await supabase
+          .from('user_assessments')
+          .insert([completedPayload])
+          .select('id, completed_at')
+          .single();
+
+    if (saveError) {
+      if (saveError.code === '23505') {
         const recheck = await checkInitialAssessmentStatus(user);
         if (recheck.completed && recheck.record) {
-          clearAssessmentDraft(user.id || authUid);
           return { success: true, record: recheck.record };
         }
       }
 
-      // Graceful fallback if Migration 021 columns don't exist yet on remote Supabase (only 009 schema)
-      if (insertError.code === '42703' || insertError.message?.includes('column')) {
+      if (saveError.code === '42703' || saveError.message?.includes('column')) {
         const legacyPayload = JSON.stringify({
           assessmentType: 'initial_onboarding',
           assessmentVersion: INITIAL_ASSESSMENT_VERSION,
@@ -607,19 +653,19 @@ export async function submitInitialAssessment(
       } else {
         return {
           success: false,
-          error: `Could not save assessment to Supabase: ${insertError.message}`
+          error: `Could not save assessment to Supabase: ${saveError.message}`
         };
       }
-    } else if (insertedRow) {
-      insertedAssessmentId = insertedRow.id;
+    } else if (savedRow) {
+      insertedAssessmentId = savedRow.id;
     }
 
-    // 3e. Insert granular WHO-5 responses into public.user_assessment_responses
-    if (insertedAssessmentId && who5Template?.id) {
+    // 5. Insert granular WHO-5 responses into public.user_assessment_responses
+    if (insertedAssessmentId && who5TemplateId) {
       const { data: who5Questions } = await supabase
         .from('assessment_questions')
         .select('id, question_order')
-        .eq('template_id', who5Template.id)
+        .eq('template_id', who5TemplateId)
         .order('question_order', { ascending: true });
 
       if (who5Questions && who5Questions.length > 0) {
@@ -659,7 +705,7 @@ export async function submitInitialAssessment(
       }
     }
 
-    // 3f. Mark assessment_completed = true on public.profiles (keeping chatbot_onboarding_completed untouched)
+    // 6. Mark assessment_completed = true on public.profiles
     try {
       await supabase
         .from('profiles')
@@ -669,10 +715,10 @@ export async function submitInitialAssessment(
         })
         .eq('id', authUid);
     } catch {
-      // Non-fatal if migration 022 columns aren't applied yet; user_assessments remains authoritative
+      // Non-fatal if migration 022 columns aren't applied yet
     }
 
-    // 3g. Sync preferred language & activity preferences into public.user_preferences
+    // 7. Sync preferred language & activity preferences into public.user_preferences
     try {
       await supabase.from('user_preferences').upsert(
         [
@@ -687,8 +733,6 @@ export async function submitInitialAssessment(
     } catch {
       // Non-fatal preference sync
     }
-
-    clearAssessmentDraft(user.id || authUid);
 
     return {
       success: true,
@@ -724,21 +768,12 @@ export async function checkOnboardingStatus(user: AuthUser): Promise<OnboardingS
     };
   }
 
-  // Local Demo / Offline mode
-  if (!isSupabaseConfigured() || isDemoAccount(user)) {
-    const assessRes = await checkInitialAssessmentStatus(user);
-    const demoKey = `${DEMO_CHATBOT_ONBOARDING_PREFIX}${user.id || user.email}`;
-    let chatbotDone = false;
-    try {
-      chatbotDone = localStorage.getItem(demoKey) === 'true';
-    } catch {
-      chatbotDone = false;
-    }
+  if (!isSupabaseConfigured()) {
     return {
-      assessmentCompleted: assessRes.completed,
-      chatbotOnboardingCompleted: assessRes.completed && chatbotDone,
-      assessmentRecord: assessRes.record,
-      error: assessRes.error
+      assessmentCompleted: false,
+      chatbotOnboardingCompleted: false,
+      assessmentRecord: null,
+      error: 'Supabase is not configured. Please check your environment configuration.'
     };
   }
 
@@ -752,7 +787,6 @@ export async function checkOnboardingStatus(user: AuthUser): Promise<OnboardingS
     };
   }
 
-  // 1. Check authoritative assessment status from user_assessments
   const assessRes = await checkInitialAssessmentStatus(user);
   if (assessRes.error) {
     return {
@@ -766,7 +800,6 @@ export async function checkOnboardingStatus(user: AuthUser): Promise<OnboardingS
   let assessmentCompleted = assessRes.completed;
   let chatbotOnboardingCompleted = false;
 
-  // 2. Check onboarding flags on public.profiles (Migration 022)
   const { data: profileData, error: profileErr } = await supabase
     .from('profiles')
     .select('assessment_completed, chatbot_onboarding_completed')
@@ -779,7 +812,6 @@ export async function checkOnboardingStatus(user: AuthUser): Promise<OnboardingS
       chatbotOnboardingCompleted = Boolean((profileData as any).chatbot_onboarding_completed);
     }
   } else if (profileErr.code === '42703' || profileErr.message?.includes('column')) {
-    // Fallback if Migration 022 hasn't been applied yet: check marker row in public.conversations
     const { data: convMarker, error: convErr } = await supabase
       .from('conversations')
       .select('id')
@@ -820,18 +852,8 @@ export async function completeChatbotOnboarding(user: AuthUser): Promise<{
     return { success: false, error: 'You must be signed in to complete onboarding.' };
   }
 
-  // Local Demo / Offline mode
-  if (!isSupabaseConfigured() || isDemoAccount(user)) {
-    try {
-      const demoKey = `${DEMO_CHATBOT_ONBOARDING_PREFIX}${user.id || user.email}`;
-      localStorage.setItem(demoKey, 'true');
-      return { success: true };
-    } catch {
-      return {
-        success: false,
-        error: 'Unable to save chatbot onboarding status locally.'
-      };
-    }
+  if (!isSupabaseConfigured()) {
+    return { success: false, error: 'Supabase is not configured.' };
   }
 
   const authUid = await resolveSupabaseAuthUserId(user);
@@ -844,24 +866,8 @@ export async function completeChatbotOnboarding(user: AuthUser): Promise<{
 
   const completedAt = new Date().toISOString();
 
-  // Ensure profile exists first
-  const { data: existingProfile, error: readErr } = await supabase
-    .from('profiles')
-    .select('id')
-    .eq('id', authUid)
-    .maybeSingle();
+  await ensureProfileExists(authUid, user);
 
-  if (!readErr && !existingProfile) {
-    await supabase.from('profiles').insert([
-      {
-        id: authUid,
-        email: user.email,
-        display_name: user.name || user.email.split('@')[0] || 'MindMitra Friend'
-      }
-    ]);
-  }
-
-  // Persist chatbot_onboarding_completed = true on public.profiles
   const { error: updateErr } = await supabase
     .from('profiles')
     .update({
@@ -875,7 +881,6 @@ export async function completeChatbotOnboarding(user: AuthUser): Promise<{
     return { success: true };
   }
 
-  // Fallback if Migration 022 columns don't exist yet on remote Supabase
   if (updateErr.code === '42703' || updateErr.message?.includes('column')) {
     const { data: existingMarker } = await supabase
       .from('conversations')

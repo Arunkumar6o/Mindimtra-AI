@@ -63,36 +63,68 @@ export interface UnifiedAnalysisResult {
   created_at: string;
 }
 
+const activeConversationCache = new Map<string, string>();
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /**
- * Helper to ensure a valid UUID or user identifier
+ * Helper to ensure a valid Supabase user UUID
  */
 export function resolveUserId(user?: { id?: string; email?: string } | null): string {
-  if (user?.id && user.id.includes('-')) return user.id;
-  if (user?.email) {
-    if (user.email.toLowerCase().includes('demo')) {
-      return '00000000-0000-0000-0000-000000000001';
-    }
-    // Return standard deterministic test UUID for non-demo users if ID missing
-    return '11111111-1111-1111-1111-111111111111';
-  }
-  return '00000000-0000-0000-0000-000000000001';
+  if (user?.id && UUID_REGEX.test(user.id)) return user.id;
+  return '';
 }
 
 /**
- * Helper to get a stable conversation/session ID per user
+ * Resolve or create an active conversation UUID in Supabase public.conversations
  */
-export function getActiveConversationId(userId: string): string {
-  const key = `mindmitra_conv_${userId}`;
-  let convId = localStorage.getItem(key);
-  if (!convId) {
-    convId = `c_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
-    localStorage.setItem(key, convId);
+export async function getActiveConversationId(userId: string): Promise<string | null> {
+  if (!userId || !UUID_REGEX.test(userId) || !isSupabaseConfigured()) {
+    return null;
   }
-  return convId;
+
+  const cached = activeConversationCache.get(userId);
+  if (cached) return cached;
+
+  try {
+    const { data: existing } = await supabase
+      .from('conversations')
+      .select('id')
+      .eq('user_id', userId)
+      .eq('status', 'active')
+      .order('updated_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (existing?.id) {
+      activeConversationCache.set(userId, existing.id);
+      return existing.id;
+    }
+
+    const { data: created, error } = await supabase
+      .from('conversations')
+      .insert([
+        {
+          user_id: userId,
+          title: 'MindMitra Sanctuary Session',
+          status: 'active'
+        }
+      ])
+      .select('id')
+      .single();
+
+    if (!error && created?.id) {
+      activeConversationCache.set(userId, created.id);
+      return created.id;
+    }
+  } catch (e) {
+    console.warn('Could not resolve active conversation in Supabase:', e);
+  }
+
+  return null;
 }
 
 /**
- * Save a new interaction message with explicit source attribution
+ * Save a new interaction message directly to Supabase public.messages
  */
 export async function saveConversationMessage(params: {
   userId: string;
@@ -103,43 +135,16 @@ export async function saveConversationMessage(params: {
   emotionConfidence?: number;
 }): Promise<StoredMessage> {
   const { userId, source, role, content, detectedEmotion, emotionConfidence } = params;
-  const conversationId = getActiveConversationId(userId);
-
-  const messageId = `msg_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
   const nowIso = new Date().toISOString();
   const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const conversationId = await getActiveConversationId(userId);
 
-  const newMessage: StoredMessage = {
-    id: messageId,
-    user_id: userId,
-    conversation_id: conversationId,
-    source,
-    role,
-    content: content.trim(),
-    detected_emotion: detectedEmotion,
-    emotion_confidence: emotionConfidence,
-    timestamp: timeStr,
-    created_at: nowIso
-  };
-
-  // 1. Local Cache storage (User-isolated)
-  const cacheKey = `mindmitra_messages_${userId}`;
-  try {
-    const raw = localStorage.getItem(cacheKey);
-    const existing: StoredMessage[] = raw ? JSON.parse(raw) : [];
-    existing.push(newMessage);
-    localStorage.setItem(cacheKey, JSON.stringify(existing));
-  } catch (e) {
-    console.warn('Error saving message to local cache:', e);
-  }
-
-  // 2. Supabase DB storage (if configured and valid UUID)
-  if (isSupabaseConfigured() && userId.includes('-')) {
-    try {
-      await supabase.from('messages').insert([
+  if (isSupabaseConfigured() && UUID_REGEX.test(userId) && conversationId) {
+    const { data, error } = await supabase
+      .from('messages')
+      .insert([
         {
-          id: crypto.randomUUID ? crypto.randomUUID() : undefined,
-          conversation_id: conversationId.includes('-') ? conversationId : undefined,
+          conversation_id: conversationId,
           user_id: userId,
           role,
           source,
@@ -148,45 +153,62 @@ export async function saveConversationMessage(params: {
           emotion_confidence: emotionConfidence,
           created_at: nowIso
         }
-      ]);
-    } catch (dbErr) {
-      // Non-blocking: local cache preserves state
-      console.warn('Supabase message insert non-blocking error:', dbErr);
+      ])
+      .select('*')
+      .single();
+
+    if (!error && data) {
+      return {
+        id: data.id,
+        user_id: data.user_id,
+        conversation_id: data.conversation_id,
+        source: data.source,
+        role: data.role,
+        content: data.content,
+        detected_emotion: data.detected_emotion,
+        emotion_confidence: data.emotion_confidence,
+        timestamp: timeStr,
+        created_at: data.created_at
+      };
+    }
+
+    if (error) {
+      console.warn('Supabase message insert error:', error.message);
     }
   }
 
-  return newMessage;
+  return {
+    id: crypto.randomUUID ? crypto.randomUUID() : `msg_${Date.now()}`,
+    user_id: userId,
+    conversation_id: conversationId || '',
+    source,
+    role,
+    content: content.trim(),
+    detected_emotion: detectedEmotion,
+    emotion_confidence: emotionConfidence,
+    timestamp: timeStr,
+    created_at: nowIso
+  };
 }
 
 /**
- * Clear all stored conversation messages & reset analysis history for a fresh session
+ * Clear all stored conversation messages & reset analysis history in Supabase
  */
 export async function clearUserConversationHistory(userId: string): Promise<void> {
-  const cacheKey = `mindmitra_messages_${userId}`;
-  const analysisCacheKey = `mindmitra_analyses_${userId}`;
-  const convKey = `mindmitra_conv_${userId}`;
-  
-  try {
-    localStorage.removeItem(cacheKey);
-    localStorage.removeItem(analysisCacheKey);
-    localStorage.removeItem(convKey);
-  } catch (e) {
-    console.warn('Error clearing localStorage:', e);
-  }
+  activeConversationCache.delete(userId);
 
-  // If Supabase configured, clear remote records for this user
-  if (isSupabaseConfigured() && userId.includes('-')) {
+  if (isSupabaseConfigured() && UUID_REGEX.test(userId)) {
     try {
       await supabase.from('messages').delete().eq('user_id', userId);
       await supabase.from('emotional_analyses').delete().eq('user_id', userId);
     } catch (e) {
-      console.warn('Non-blocking error clearing Supabase records:', e);
+      console.warn('Error clearing Supabase conversation records:', e);
     }
   }
 }
 
 /**
- * Retrieve all conversation messages for a given user from both sources
+ * Retrieve all conversation messages for a given user from Supabase
  */
 export async function getStoredUserMessages(userId: string): Promise<{
   allMessages: StoredMessage[];
@@ -196,8 +218,7 @@ export async function getStoredUserMessages(userId: string): Promise<{
 }> {
   let messages: StoredMessage[] = [];
 
-  // Attempt to load from Supabase if configured
-  if (isSupabaseConfigured() && userId.includes('-')) {
+  if (isSupabaseConfigured() && UUID_REGEX.test(userId)) {
     try {
       const { data, error } = await supabase
         .from('messages')
@@ -205,11 +226,11 @@ export async function getStoredUserMessages(userId: string): Promise<{
         .eq('user_id', userId)
         .order('created_at', { ascending: true });
 
-      if (!error && data && data.length > 0) {
+      if (!error && data) {
         messages = data.map((d: any) => ({
           id: d.id,
           user_id: d.user_id,
-          conversation_id: d.conversation_id || getActiveConversationId(userId),
+          conversation_id: d.conversation_id || '',
           source: (d.source as MessageSource) || 'gemini_companion',
           role: (d.role as MessageRole) || 'user',
           content: d.content || '',
@@ -220,31 +241,10 @@ export async function getStoredUserMessages(userId: string): Promise<{
         }));
       }
     } catch (e) {
-      console.warn('Could not fetch messages from Supabase, using local cache:', e);
+      console.warn('Could not fetch messages from Supabase:', e);
     }
   }
 
-  // Fallback / merge with local cache
-  const cacheKey = `mindmitra_messages_${userId}`;
-  try {
-    const raw = localStorage.getItem(cacheKey);
-    if (raw) {
-      const cachedMessages: StoredMessage[] = JSON.parse(raw);
-      if (messages.length === 0) {
-        messages = cachedMessages;
-      } else {
-        // Merge without duplicates
-        const existingIds = new Set(messages.map(m => m.id));
-        for (const cm of cachedMessages) {
-          if (!existingIds.has(cm.id)) {
-            messages.push(cm);
-          }
-        }
-      }
-    }
-  } catch (e) {}
-
-  // Filter ONLY user messages for emotional analysis
   const allUserMessages = messages.filter(m => m.role === 'user');
   const classifierUserMessages = allUserMessages.filter(m => m.source === 'emotion_classifier');
   const companionUserMessages = allUserMessages.filter(m => m.source === 'gemini_companion');
@@ -685,147 +685,113 @@ export async function runUnifiedEmotionalAnalysis(params: {
 }
 
 /**
- * Persist an analysis run in Supabase and local cache
+ * Persist an analysis run directly in Supabase public.emotional_analyses
  */
 async function saveAnalysisRecord(analysis: UnifiedAnalysisResult): Promise<void> {
   const userId = analysis.user_id;
-  if (!userId) return;
+  if (!userId || !UUID_REGEX.test(userId) || !isSupabaseConfigured()) return;
 
-  // 1. Local Cache history
-  const historyKey = `mindmitra_analyses_${userId}`;
   try {
-    const raw = localStorage.getItem(historyKey);
-    const history: UnifiedAnalysisResult[] = raw ? JSON.parse(raw) : [];
-    history.unshift(analysis); // latest first
-    // keep at most 50 historical runs
-    localStorage.setItem(historyKey, JSON.stringify(history.slice(0, 50)));
-  } catch (e) {}
-
-  // 2. Supabase DB record
-  if (isSupabaseConfigured() && userId.includes('-')) {
-    try {
-      await supabase.from('emotional_analyses').insert([
-        {
-          id: crypto.randomUUID ? crypto.randomUUID() : undefined,
-          user_id: userId,
-          overall_score: analysis.overall_score,
-          concern_level: analysis.concern_level,
-          dominant_emotions: analysis.dominant_emotions,
-          dimensions: analysis.dimensions,
-          summary: analysis.summary,
-          key_indicators: analysis.key_indicators,
-          trend: analysis.trend,
-          previous_score: analysis.previous_score,
-          messages_analyzed_count: analysis.messages_analyzed_count,
-          classifier_messages_count: analysis.classifier_messages_count,
-          companion_messages_count: analysis.companion_messages_count,
-          roberta_snapshot: analysis.roberta_snapshot,
-          created_at: analysis.created_at
-        }
-      ]);
-    } catch (dbErr) {
-      console.warn('Supabase emotional_analyses insert error:', dbErr);
-    }
+    await supabase.from('emotional_analyses').insert([
+      {
+        user_id: userId,
+        overall_score: analysis.overall_score,
+        concern_level: analysis.concern_level,
+        dominant_emotions: analysis.dominant_emotions,
+        dimensions: analysis.dimensions,
+        summary: analysis.summary,
+        key_indicators: analysis.key_indicators,
+        trend: analysis.trend,
+        previous_score: analysis.previous_score,
+        messages_analyzed_count: analysis.messages_analyzed_count,
+        classifier_messages_count: analysis.classifier_messages_count,
+        companion_messages_count: analysis.companion_messages_count,
+        roberta_snapshot: analysis.roberta_snapshot,
+        created_at: analysis.created_at
+      }
+    ]);
+  } catch (dbErr) {
+    console.warn('Supabase emotional_analyses insert error:', dbErr);
   }
 }
 
 /**
- * Retrieve the most recent analysis run for a user
+ * Retrieve the most recent analysis run for a user from Supabase
  */
 export async function getLatestAnalysis(userId: string): Promise<UnifiedAnalysisResult | null> {
-  if (!userId) return null;
+  if (!userId || !UUID_REGEX.test(userId) || !isSupabaseConfigured()) return null;
 
-  // Check Supabase if configured
-  if (isSupabaseConfigured() && userId.includes('-')) {
-    try {
-      const { data, error } = await supabase
-        .from('emotional_analyses')
-        .select('*')
-        .eq('user_id', userId)
-        .order('created_at', { ascending: false })
-        .limit(1)
-        .maybeSingle();
-
-      if (!error && data) {
-        return {
-          id: data.id,
-          user_id: data.user_id,
-          overall_score: Number(data.overall_score),
-          concern_level: data.concern_level,
-          summary: data.summary,
-          dimensions: data.dimensions,
-          dominant_emotions: data.dominant_emotions || [],
-          key_indicators: data.key_indicators || [],
-          trend: data.trend || 'stable',
-          previous_score: data.previous_score ? Number(data.previous_score) : undefined,
-          messages_analyzed_count: data.messages_analyzed_count || 0,
-          classifier_messages_count: data.classifier_messages_count || 0,
-          companion_messages_count: data.companion_messages_count || 0,
-          roberta_snapshot: data.roberta_snapshot,
-          created_at: data.created_at
-        };
-      }
-    } catch (e) {}
-  }
-
-  // Local cache fallback
   try {
-    const raw = localStorage.getItem(`mindmitra_analyses_${userId}`);
-    if (raw) {
-      const history: UnifiedAnalysisResult[] = JSON.parse(raw);
-      if (history.length > 0) return history[0];
+    const { data, error } = await supabase
+      .from('emotional_analyses')
+      .select('*')
+      .eq('user_id', userId)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (!error && data) {
+      return {
+        id: data.id,
+        user_id: data.user_id,
+        overall_score: Number(data.overall_score),
+        concern_level: data.concern_level,
+        summary: data.summary,
+        dimensions: data.dimensions,
+        dominant_emotions: data.dominant_emotions || [],
+        key_indicators: data.key_indicators || [],
+        trend: data.trend || 'stable',
+        previous_score: data.previous_score ? Number(data.previous_score) : undefined,
+        messages_analyzed_count: data.messages_analyzed_count || 0,
+        classifier_messages_count: data.classifier_messages_count || 0,
+        companion_messages_count: data.companion_messages_count || 0,
+        roberta_snapshot: data.roberta_snapshot,
+        created_at: data.created_at
+      };
     }
-  } catch (e) {}
+  } catch (e) {
+    console.warn('Supabase latest analysis fetch note:', e);
+  }
 
   return null;
 }
 
 /**
- * Retrieve full analysis history for trend chart
+ * Retrieve full analysis history for trend chart from Supabase
  */
 export async function getAnalysisHistory(userId: string): Promise<UnifiedAnalysisResult[]> {
-  if (!userId) return [];
+  if (!userId || !UUID_REGEX.test(userId) || !isSupabaseConfigured()) return [];
 
-  // Check Supabase
-  if (isSupabaseConfigured() && userId.includes('-')) {
-    try {
-      const { data, error } = await supabase
-        .from('emotional_analyses')
-        .select('*')
-        .eq('user_id', userId)
-        .order('created_at', { ascending: true })
-        .limit(30);
-
-      if (!error && data && data.length > 0) {
-        return data.map((d: any) => ({
-          id: d.id,
-          user_id: d.user_id,
-          overall_score: Number(d.overall_score),
-          concern_level: d.concern_level,
-          summary: d.summary,
-          dimensions: d.dimensions,
-          dominant_emotions: d.dominant_emotions || [],
-          key_indicators: d.key_indicators || [],
-          trend: d.trend || 'stable',
-          previous_score: d.previous_score ? Number(d.previous_score) : undefined,
-          messages_analyzed_count: d.messages_analyzed_count || 0,
-          classifier_messages_count: d.classifier_messages_count || 0,
-          companion_messages_count: d.companion_messages_count || 0,
-          roberta_snapshot: d.roberta_snapshot,
-          created_at: d.created_at
-        }));
-      }
-    } catch (e) {}
-  }
-
-  // Local cache fallback
   try {
-    const raw = localStorage.getItem(`mindmitra_analyses_${userId}`);
-    if (raw) {
-      const history: UnifiedAnalysisResult[] = JSON.parse(raw);
-      return history.reverse(); // ascending order
+    const { data, error } = await supabase
+      .from('emotional_analyses')
+      .select('*')
+      .eq('user_id', userId)
+      .order('created_at', { ascending: true })
+      .limit(30);
+
+    if (!error && data) {
+      return data.map((d: any) => ({
+        id: d.id,
+        user_id: d.user_id,
+        overall_score: Number(d.overall_score),
+        concern_level: d.concern_level,
+        summary: d.summary,
+        dimensions: d.dimensions,
+        dominant_emotions: d.dominant_emotions || [],
+        key_indicators: d.key_indicators || [],
+        trend: d.trend || 'stable',
+        previous_score: d.previous_score ? Number(d.previous_score) : undefined,
+        messages_analyzed_count: d.messages_analyzed_count || 0,
+        classifier_messages_count: d.classifier_messages_count || 0,
+        companion_messages_count: d.companion_messages_count || 0,
+        roberta_snapshot: d.roberta_snapshot,
+        created_at: d.created_at
+      }));
     }
-  } catch (e) {}
+  } catch (e) {
+    console.warn('Supabase analysis history fetch note:', e);
+  }
 
   return [];
 }

@@ -22,7 +22,6 @@ export interface AuthUser {
   email: string;
   name: string;
   token?: string;
-  isDemo?: boolean;
 }
 
 export interface GeneralDetailsData {

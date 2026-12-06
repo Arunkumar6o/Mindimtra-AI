@@ -37,8 +37,7 @@ function resolvePhase(assessmentCompleted: boolean, chatbotOnboardingCompleted: 
 export function useAssessmentStatus(user: AuthUser | null): UseAssessmentStatusResult {
   const userId = user?.id || '';
   const userEmail = user?.email || '';
-  const isDemo = Boolean(user?.isDemo);
-  const currentUserKey = userEmail ? `${userId}:${userEmail}:${isDemo}` : '';
+  const currentUserKey = userEmail ? `${userId}:${userEmail}` : '';
 
   const [state, setState] = useState<InternalStatusState>({
     forUserKey: '',
@@ -72,8 +71,7 @@ export function useAssessmentStatus(user: AuthUser | null): UseAssessmentStatusR
     const result = await checkOnboardingStatus({
       id: userId,
       email: userEmail,
-      name: user?.name || '',
-      isDemo
+      name: user?.name || ''
     });
 
     if (result.error) {
@@ -96,7 +94,7 @@ export function useAssessmentStatus(user: AuthUser | null): UseAssessmentStatusR
       assessmentRecord: result.assessmentRecord,
       error: null
     });
-  }, [currentUserKey, userId, userEmail, isDemo, user?.name]);
+  }, [currentUserKey, userId, userEmail, user?.name]);
 
   useEffect(() => {
     if (!userEmail) {
@@ -109,8 +107,7 @@ export function useAssessmentStatus(user: AuthUser | null): UseAssessmentStatusR
       const result = await checkOnboardingStatus({
         id: userId,
         email: userEmail,
-        name: user?.name || '',
-        isDemo
+        name: user?.name || ''
       });
 
       if (cancelled) return;
@@ -142,7 +139,7 @@ export function useAssessmentStatus(user: AuthUser | null): UseAssessmentStatusR
     return () => {
       cancelled = true;
     };
-  }, [currentUserKey, userId, userEmail, isDemo, user?.name]);
+  }, [currentUserKey, userId, userEmail, user?.name]);
 
   const markCompleted = useCallback(
     (record: StoredInitialAssessmentRecord) => {

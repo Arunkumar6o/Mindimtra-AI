@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Sidebar, type SidebarTab } from './Sidebar';
 import { TopHeader } from './TopHeader';
 import { HeroBanner } from './HeroBanner';
@@ -15,16 +15,19 @@ import { AIModulesSection } from '../AIModulesSection';
 import { LanguageDrawer } from './LanguageDrawer';
 import { CheckCircle2, X, ArrowLeft, LayoutDashboard } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
+import {
+  saveUserPreferencesToDb,
+  getMoodEntriesFromDb,
+  type MoodEntryRecord
+} from '../../services/sanctuaryDbService';
 
-// Import all newly developed functional sanctuary sections
+// Section views
 import { MeditationSection } from './sections/MeditationSection';
 import { MoodTrackingSection } from './sections/MoodTrackingSection';
-import { SelfCareSection } from './sections/SelfCareSection';
-import { JournalingSection } from './sections/JournalingSection';
+import { MyMirrorSection, type MirrorTab } from './sections/MyMirrorSection';
 import { GoalsSection } from './sections/GoalsSection';
-import { AppointmentsSection } from './sections/AppointmentsSection';
+import { TherapyContactSection } from './sections/TherapyContactSection';
 import { CommunitySection } from './sections/CommunitySection';
-import { ResourcesSection } from './sections/ResourcesSection';
 import { SettingsSection } from './sections/SettingsSection';
 import { WellnessActivitiesSection } from './sections/WellnessActivitiesSection';
 
@@ -32,19 +35,69 @@ interface MindmitraDashboardProps {
   user: { id?: string; email: string; name: string } | null;
   onLogout: () => void;
   onNavigateToLogin?: () => void;
-  onOpenCompanion?: () => void;
 }
+
+const TAB_LABELS: Record<SidebarTab, string> = {
+  dashboard: 'Dashboard',
+  mood: 'Mood Tracking',
+  'my-mirror': 'MY MIRROR',
+  meditation: 'Meditation & Breathing',
+  activities: 'My Activity',
+  'therapy-contact': 'Therapy Contact',
+  community: 'Community',
+  goals: 'Goals',
+  settings: 'Settings',
+  help: 'Therapy Contact'
+};
 
 export const MindmitraDashboard: React.FC<MindmitraDashboardProps> = ({
   user,
-  onLogout,
-  onOpenCompanion
+  onLogout
 }) => {
   const [activeSidebarTab, setActiveSidebarTab] = useState<SidebarTab>('dashboard');
+  const [therapyFocus, setTherapyFocus] = useState<
+    'all' | 'crisis' | 'therapists' | 'appointments' | 'guides'
+  >('all');
+  const [mirrorFocus, setMirrorFocus] = useState<MirrorTab>('journal');
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [activeToast, setActiveToast] = useState<string | null>(null);
+  const [moodEntries, setMoodEntries] = useState<MoodEntryRecord[]>([]);
 
+  const userId = user?.id || '';
   const { t } = useLanguage();
-  const userName = user ? user.name.split(' ')[0] : 'Priya';
+  const userName = user?.name ? user.name.split(' ')[0] : 'Friend';
+
+  useEffect(() => {
+    if (activeSidebarTab !== 'dashboard' || !userId) return;
+    let cancelled = false;
+    void getMoodEntriesFromDb(userId).then((entries) => {
+      if (!cancelled) setMoodEntries(entries);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSidebarTab, userId]);
+
+  const navigateToTab = (tab: SidebarTab) => {
+    if (tab === 'therapy-contact' || tab === 'help') setTherapyFocus('all');
+    if (tab === 'my-mirror') setMirrorFocus('journal');
+    setActiveSidebarTab(tab);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const openTherapyContact = (
+    focus: 'all' | 'crisis' | 'therapists' | 'appointments' | 'guides' = 'all'
+  ) => {
+    setTherapyFocus(focus);
+    setActiveSidebarTab('therapy-contact');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const openMyMirror = (focus: MirrorTab = 'journal') => {
+    setMirrorFocus(focus);
+    setActiveSidebarTab('my-mirror');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   const triggerNotification = (message: string) => {
     setActiveToast(message);
@@ -55,38 +108,36 @@ export const MindmitraDashboard: React.FC<MindmitraDashboardProps> = ({
 
   return (
     <div className="flex min-h-screen bg-[#f4f7f5] text-slate-800 font-sans selection:bg-[#2D6A4F] selection:text-white">
-      
-      {/* Slide Section Language Drawer */}
+      {/* Slide Language Drawer */}
       <LanguageDrawer
         onLanguageChanged={(lang) => {
-          triggerNotification(`${t('applied_language', 'Language updated successfully to')} ${lang.nativeName} (${lang.name})`);
+          if (user?.id) {
+            void saveUserPreferencesToDb(user.id, { preferred_language: lang.code });
+          }
+          triggerNotification(
+            `${t('applied_language', 'Language updated to')} ${lang.nativeName} (${lang.name})`
+          );
         }}
       />
 
-      {/* 1. Left Sidebar Navigation */}
+      {/* Left Sidebar Navigation (Desktop Sticky + Mobile Drawer) */}
       <Sidebar
         activeTab={activeSidebarTab}
-        onSelectTab={(tab) => {
-          setActiveSidebarTab(tab);
-          if (tab !== 'dashboard') {
-            triggerNotification(`Switched view to ${tab.replace('-', ' ').toUpperCase()}`);
-          }
-        }}
-        onOpenCompanion={onOpenCompanion}
+        onSelectTab={navigateToTab}
+        mobileOpen={mobileSidebarOpen}
+        onCloseMobile={() => setMobileSidebarOpen(false)}
       />
 
       {/* Main Content Workspace */}
       <div className="flex-1 flex flex-col min-w-0">
-        
-        {/* 2. Top Header Bar */}
+        {/* Top Header Bar */}
         <TopHeader
           userName={userName}
+          userEmail={user?.email}
           onLogout={onLogout}
-          onOpenNotifications={() => triggerNotification('You have 2 unread wellness reminders!')}
-          onOpenSettings={() => setActiveSidebarTab('settings')}
-          onSearch={(query) => {
-            if (query.length > 2) triggerNotification(`Searching for "${query}"...`);
-          }}
+          onOpenSettings={() => navigateToTab('settings')}
+          onNavigateTab={navigateToTab}
+          onToggleMobileSidebar={() => setMobileSidebarOpen(true)}
         />
 
         {/* Dynamic Toast Alert Notification */}
@@ -95,7 +146,9 @@ export const MindmitraDashboard: React.FC<MindmitraDashboardProps> = ({
             <CheckCircle2 className="w-4 h-4 text-emerald-300 shrink-0" />
             <span>{activeToast}</span>
             <button
+              type="button"
               onClick={() => setActiveToast(null)}
+              aria-label="Dismiss notification"
               className="ml-2 text-emerald-200 hover:text-white cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
@@ -103,22 +156,22 @@ export const MindmitraDashboard: React.FC<MindmitraDashboardProps> = ({
           </div>
         )}
 
-        {/* 3. Dashboard Body Grid Area */}
+        {/* Dashboard Body Grid Area */}
         <main className="flex-1 p-4 sm:p-6 lg:p-8 space-y-6 max-w-[1440px] w-full mx-auto">
-          
           {/* Breadcrumb / Back to Dashboard when in sub-views */}
           {activeSidebarTab !== 'dashboard' && (
-            <div className="flex items-center justify-between pb-2 border-b border-slate-200/60">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200/70">
               <button
-                onClick={() => setActiveSidebarTab('dashboard')}
-                className="flex items-center gap-2 text-xs font-bold text-[#2D6A4F] hover:text-[#1B4332] bg-white px-3.5 py-1.5 rounded-xl border border-slate-200 shadow-2xs hover:shadow-xs transition-all cursor-pointer"
+                type="button"
+                onClick={() => navigateToTab('dashboard')}
+                className="flex items-center gap-2 text-xs font-bold text-[#2D6A4F] hover:text-[#1B4332] bg-white px-3.5 py-2 rounded-xl border border-[#e5ebe6] shadow-2xs hover:shadow-xs transition-all cursor-pointer"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
-                <span>Return to Dashboard Overview</span>
+                <span>Back to Dashboard</span>
               </button>
 
               <div className="text-xs text-slate-500 font-medium">
-                Sanctuary View: <strong className="text-[#1B4332] capitalize">{activeSidebarTab.replace('-', ' ')}</strong>
+                MindMitra / <strong className="text-[#1B4332]">{TAB_LABELS[activeSidebarTab]}</strong>
               </div>
             </div>
           )}
@@ -129,129 +182,125 @@ export const MindmitraDashboard: React.FC<MindmitraDashboardProps> = ({
               {/* Row 1: Scenic Hero Greeting Banner */}
               <HeroBanner
                 userName={userName}
-                onOpenMoodCheckIn={() => setActiveSidebarTab('mood')}
+                onOpenMoodCheckIn={() => navigateToTab('mood')}
               />
 
               {/* Row 2: Quick Actions 4-Card Strip */}
               <QuickActionsStrip
-                onStartMeditation={() => setActiveSidebarTab('meditation')}
-                onWriteJournal={() => setActiveSidebarTab('journaling')}
-                onCheckMood={() => setActiveSidebarTab('mood')}
-                onTalkCommunity={() => setActiveSidebarTab('community')}
+                onStartMeditation={() => navigateToTab('meditation')}
+                onWriteJournal={() => openMyMirror('journal')}
+                onCheckMood={() => navigateToTab('mood')}
+                onTalkCommunity={() => navigateToTab('community')}
               />
 
-              {/* Row 3: Main Mid Section (3-Column Left Grid + Right Sidebar Panel) */}
+              {/* Row 3: Main Mid Section */}
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-                
-                {/* Left 8 Columns (Mood Tracker + Today's Wellness + Daily Affirmation) */}
+                {/* Left 8 Columns */}
                 <div className="lg:col-span-8 flex flex-col justify-between space-y-6">
-                  
-                  {/* Subgrid: Mood Tracker (6 cols on lg) + Today's Wellness (6 cols on lg) */}
                   <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-stretch">
                     <div className="md:col-span-7">
-                      <MoodTrackerChart />
+                      <MoodTrackerChart
+                        entries={moodEntries}
+                        onLogMood={() => navigateToTab('mood')}
+                      />
                     </div>
                     <div className="md:col-span-5">
-                      <TodayWellness />
+                      <TodayWellness
+                        userId={userId}
+                        onOpenGoals={() => navigateToTab('goals')}
+                      />
                     </div>
                   </div>
 
-                  {/* Daily Affirmation Full Card */}
                   <div className="flex-1">
                     <DailyAffirmation />
                   </div>
-
                 </div>
 
-                {/* Right 4 Columns (Quick Actions 2x2 + Upcoming + 1-Min Breather) */}
+                {/* Right 4 Columns */}
                 <div className="lg:col-span-4 space-y-6">
-                  
                   <QuickActionsGrid
-                    onEmergencyHelp={() => setActiveSidebarTab('resources')}
-                    onFindTherapist={() => setActiveSidebarTab('resources')}
-                    onCrisisResources={() => setActiveSidebarTab('resources')}
-                    onSelfCareTools={() => setActiveSidebarTab('self-care')}
+                    onEmergencyHelp={() => openTherapyContact('crisis')}
+                    onFindTherapist={() => openTherapyContact('therapists')}
+                    onBookAppointment={() => openTherapyContact('appointments')}
+                    onSelfCareTools={() => openMyMirror('grounding')}
                   />
 
                   <UpcomingSchedule
-                    onSeeAll={() => setActiveSidebarTab('appointments')}
-                    onSelectItem={(id) => triggerNotification(`Opening Event Details #${id}`)}
+                    userId={userId}
+                    onSeeAll={() => openTherapyContact('appointments')}
+                    onSelectItem={() => openTherapyContact('appointments')}
                   />
 
-                  <OneMinuteBreatherCard 
-                    onOpenFullMeditation={() => setActiveSidebarTab('meditation')}
+                  <OneMinuteBreatherCard
+                    onOpenFullMeditation={() => navigateToTab('meditation')}
                   />
-
                 </div>
-
               </div>
 
               {/* Row 4: Recommended Resources + Recent Activity Feed */}
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-                
                 <div className="lg:col-span-7">
                   <RecommendedResources
-                    onSeeAll={() => setActiveSidebarTab('resources')}
+                    onSeeAll={() => openTherapyContact('guides')}
+                    onStartResource={(target) => {
+                      if (target === 'meditation') navigateToTab('meditation');
+                      else if (target === 'journal') openMyMirror('journal');
+                      else openTherapyContact('guides');
+                    }}
                   />
                 </div>
 
                 <div className="lg:col-span-5">
                   <RecentActivityTimeline
-                    onSeeAll={() => setActiveSidebarTab('mood')}
+                    userId={userId}
+                    moodEntries={moodEntries}
+                    onSeeAll={() => navigateToTab('mood')}
                   />
                 </div>
-
               </div>
 
-              {/* Row 5: Emotional Sanctuary Suite (Emotion Check-in & Unified Analysis) */}
-              <div className="pt-4">
+              {/* Row 5: Reflection & Emotional Check-in */}
+              <div className="pt-2">
                 <AIModulesSection user={user} />
               </div>
             </>
           ) : activeSidebarTab === 'meditation' ? (
-            <MeditationSection user={user} onNavigateHome={() => setActiveSidebarTab('dashboard')} />
+            <MeditationSection user={user} onNavigateHome={() => navigateToTab('dashboard')} />
           ) : activeSidebarTab === 'activities' ? (
-            <WellnessActivitiesSection user={user} onNavigateHome={() => setActiveSidebarTab('dashboard')} />
+            <WellnessActivitiesSection user={user} onNavigateHome={() => navigateToTab('dashboard')} />
           ) : activeSidebarTab === 'mood' ? (
             <MoodTrackingSection user={user} />
-          ) : activeSidebarTab === 'self-care' ? (
-            <SelfCareSection user={user} />
-          ) : activeSidebarTab === 'journaling' ? (
-            <JournalingSection user={user} />
+          ) : activeSidebarTab === 'my-mirror' ? (
+            <MyMirrorSection key={mirrorFocus} user={user} initialTab={mirrorFocus} />
           ) : activeSidebarTab === 'goals' ? (
             <GoalsSection user={user} />
-          ) : activeSidebarTab === 'appointments' ? (
-            <AppointmentsSection user={user} />
+          ) : activeSidebarTab === 'therapy-contact' || activeSidebarTab === 'help' ? (
+            <TherapyContactSection key={therapyFocus} user={user} initialFocus={therapyFocus} />
           ) : activeSidebarTab === 'community' ? (
             <CommunitySection />
-          ) : activeSidebarTab === 'resources' || activeSidebarTab === 'help' ? (
-            <ResourcesSection />
           ) : activeSidebarTab === 'settings' ? (
             <SettingsSection user={user} />
           ) : (
-            <div className="bg-white rounded-3xl p-8 border border-slate-200 text-center space-y-4">
-              <h2 className="text-2xl font-bold text-[#1B4332] uppercase tracking-wide">
-                {activeSidebarTab} Module
+            <div className="bg-white rounded-3xl p-8 border border-[#e5ebe6] text-center space-y-4">
+              <h2 className="text-2xl font-bold text-[#1B4332]">
+                {TAB_LABELS[activeSidebarTab]}
               </h2>
               <p className="text-sm text-slate-500 max-w-md mx-auto">
-                You are currently exploring the <strong>{activeSidebarTab}</strong> sanctuary workspace.
+                Explore your personal mental wellbeing tools inside MindMitra.
               </p>
               <button
-                onClick={() => setActiveSidebarTab('dashboard')}
+                type="button"
+                onClick={() => navigateToTab('dashboard')}
                 className="px-6 py-2.5 rounded-2xl bg-[#2D6A4F] text-white font-bold text-xs shadow-md cursor-pointer inline-flex items-center gap-2"
               >
                 <LayoutDashboard className="w-4 h-4" />
-                <span>Return to Dashboard Overview</span>
+                <span>Back to Dashboard</span>
               </button>
             </div>
           )}
-
         </main>
-
       </div>
-
     </div>
   );
 };
-
-export default MindmitraDashboard;

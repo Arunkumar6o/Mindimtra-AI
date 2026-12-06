@@ -21,7 +21,7 @@ export const WELLBEING_QUOTES: WellbeingQuote[] = [
     quote: "Peace comes from within. Do not seek it without.",
     author: "Buddha",
     category: "Inner Peace",
-    tagline: "Find your calm sanctuary inside",
+    tagline: "Find your calm space inside",
     bgImage: "https://images.unsplash.com/photo-1518241353330-0f7941c2d9b5?auto=format&fit=crop&w=1600&q=80"
   },
   {
@@ -35,7 +35,7 @@ export const WELLBEING_QUOTES: WellbeingQuote[] = [
   {
     id: 4,
     quote: "Nurturing yourself is not a luxury. It is a necessity for your soul.",
-    author: "Mindmitra Wellness",
+    author: "MindMitra Wellness",
     category: "Self-Care",
     tagline: "Honor your mind and give yourself grace",
     bgImage: "https://images.unsplash.com/photo-1544367567-0f2fcb009e0b?auto=format&fit=crop&w=1600&q=80"

@@ -1,35 +1,49 @@
-import React, { useState } from 'react';
-import { Check } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { Check, Flame } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
+import {
+  getWellnessGoals,
+  toggleGoalCompletion,
+  type WellnessGoalRecord
+} from '../../services/sanctuaryDbService';
 
-interface WellnessItem {
-  id: string;
-  label: string;
-  completed: boolean;
+interface TodayWellnessProps {
+  userId?: string;
+  onOpenGoals?: () => void;
 }
 
-export const TodayWellness: React.FC = () => {
+export const TodayWellness: React.FC<TodayWellnessProps> = ({
+  userId = '',
+  onOpenGoals
+}) => {
   const { t } = useLanguage();
+  const [goals, setGoals] = useState<WellnessGoalRecord[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
 
-  const [items, setItems] = useState<WellnessItem[]>([
-    { id: '1', label: 'Mindful breathing (5 min)', completed: true },
-    { id: '2', label: 'Journal your thoughts', completed: true },
-    { id: '3', label: 'Drink water', completed: false },
-    { id: '4', label: 'Be kind to yourself', completed: false }
-  ]);
+  const todayStr = new Date().toISOString().split('T')[0];
 
-  const toggleItem = (id: string) => {
-    setItems((prev) =>
-      prev.map((item) =>
-        item.id === id ? { ...item, completed: !item.completed } : item
-      )
-    );
+  useEffect(() => {
+    let cancelled = false;
+    void getWellnessGoals(userId).then((loaded) => {
+      if (!cancelled) {
+        setGoals(loaded);
+        setIsLoading(false);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [userId]);
+
+  const handleToggle = async (goalId: string) => {
+    const updated = await toggleGoalCompletion(userId, goalId, todayStr);
+    setGoals(updated);
   };
 
-  const completedCount = items.filter((i) => i.completed).length;
-  const progressPercent = Math.round((completedCount / items.length) * 100);
+  const visibleGoals = goals.slice(0, 4);
+  const completedCount = goals.filter((g) => g.completed_days.includes(todayStr)).length;
+  const progressPercent = goals.length > 0 ? Math.round((completedCount / goals.length) * 100) : 0;
 
-  // SVG parameters for circular progress ring
   const strokeWidth = 8;
   const radius = 36;
   const circumference = 2 * Math.PI * radius;
@@ -37,21 +51,29 @@ export const TodayWellness: React.FC = () => {
 
   return (
     <div className="bg-white rounded-3xl p-6 border border-[#e5ebe6] shadow-xs space-y-4 flex flex-col justify-between h-full">
-      
-      {/* Title */}
-      <div>
-        <h2 className="text-base font-bold text-[#1B4332]">{t('today_wellness', "Today's Wellness")}</h2>
-        <p className="text-xs text-slate-500 font-medium">Daily self-care habits</p>
-      </div>
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <h2 className="text-base font-bold text-[#1B4332]">
+            {t('today_wellness', "Today's Wellness")}
+          </h2>
+          <p className="text-xs text-slate-500 font-medium">Daily self-care habits</p>
+        </div>
 
+        {onOpenGoals && (
+          <button
+            type="button"
+            onClick={onOpenGoals}
+            className="text-xs font-semibold text-[#2D6A4F] hover:underline cursor-pointer shrink-0"
+          >
+            All Goals
+          </button>
+        )}
+      </div>
 
       {/* Progress Ring & Checklist Content */}
       <div className="flex items-center gap-5">
-        
-        {/* SVG Circular Progress Ring */}
         <div className="relative flex items-center justify-center shrink-0">
           <svg className="w-24 h-24 transform -rotate-90">
-            {/* Background Track Circle */}
             <circle
               cx="48"
               cy="48"
@@ -60,7 +82,6 @@ export const TodayWellness: React.FC = () => {
               strokeWidth={strokeWidth}
               fill="transparent"
             />
-            {/* Progress Stroke Circle */}
             <circle
               cx="48"
               cy="48"
@@ -76,45 +97,61 @@ export const TodayWellness: React.FC = () => {
           </svg>
           <div className="absolute text-center">
             <span className="text-lg font-black text-[#1B4332]">{progressPercent}%</span>
-            <span className="block text-[9px] font-bold text-slate-400 uppercase tracking-tight">Daily Goals</span>
+            <span className="block text-[9px] font-bold text-slate-400 uppercase tracking-tight">
+              Daily Goals
+            </span>
           </div>
         </div>
 
-        {/* Interactive Checklist List */}
-        <div className="flex-1 space-y-2.5">
-          {items.map((item) => (
-            <div
-              key={item.id}
-              onClick={() => toggleItem(item.id)}
-              className="flex items-center gap-2.5 cursor-pointer group"
-            >
-              {/* Checkbox box */}
-              <div
-                className={`w-4 h-4 rounded-md border flex items-center justify-center transition-all shrink-0 ${
-                  item.completed
-                    ? 'bg-[#2D6A4F] border-[#2D6A4F] text-white'
-                    : 'border-slate-300 bg-white group-hover:border-[#2D6A4F]'
-                }`}
-              >
-                {item.completed && <Check className="w-3 h-3 stroke-[3]" />}
-              </div>
+        <div className="flex-1 space-y-2.5 min-w-0">
+          {isLoading ? (
+            <p className="text-xs text-slate-400">Loading habits...</p>
+          ) : visibleGoals.length === 0 ? (
+            <p className="text-xs text-slate-400">No daily goals set yet.</p>
+          ) : (
+            visibleGoals.map((goal) => {
+              const completed = goal.completed_days.includes(todayStr);
+              return (
+                <button
+                  type="button"
+                  key={goal.id}
+                  onClick={() => void handleToggle(goal.id)}
+                  className="w-full flex items-center justify-between gap-2 cursor-pointer group text-left"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div
+                      className={`w-4 h-4 rounded-md border flex items-center justify-center transition-all shrink-0 ${
+                        completed
+                          ? 'bg-[#2D6A4F] border-[#2D6A4F] text-white'
+                          : 'border-slate-300 bg-white group-hover:border-[#2D6A4F]'
+                      }`}
+                    >
+                      {completed && <Check className="w-3 h-3 stroke-[3]" />}
+                    </div>
 
-              {/* Label */}
-              <span
-                className={`text-xs font-medium transition-colors select-none ${
-                  item.completed
-                    ? 'text-slate-800 line-through decoration-slate-300'
-                    : 'text-slate-600 group-hover:text-slate-900'
-                }`}
-              >
-                {item.label}
-              </span>
-            </div>
-          ))}
+                    <span
+                      className={`text-xs font-medium transition-colors select-none truncate ${
+                        completed
+                          ? 'text-slate-800 line-through decoration-slate-300'
+                          : 'text-slate-600 group-hover:text-slate-900'
+                      }`}
+                    >
+                      {goal.title}
+                    </span>
+                  </div>
+
+                  {goal.streak > 0 && (
+                    <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-amber-600 shrink-0">
+                      <Flame className="w-3 h-3" />
+                      {goal.streak}
+                    </span>
+                  )}
+                </button>
+              );
+            })
+          )}
         </div>
-
       </div>
-
     </div>
   );
 };

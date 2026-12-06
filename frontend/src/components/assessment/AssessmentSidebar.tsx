@@ -54,7 +54,7 @@ export const AssessmentSidebar: React.FC<AssessmentSidebarProps> = ({
             Take care of your mental well-being
           </h2>
           <p className="text-xs text-[#557B69] leading-relaxed">
-            Follow 5 simple steps to share your baseline so we can personalize your MindMitra sanctuary experience.
+            Follow 5 simple steps to share your baseline so we can personalize your MindMitra experience.
           </p>
         </div>
 

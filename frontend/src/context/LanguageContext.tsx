@@ -31,10 +31,12 @@ export const TRANSLATIONS: TranslationsDict = {
     dashboard: 'Dashboard',
     mood: 'Mood Tracking',
     self_care: 'Self-Care',
+    my_mirror: 'MY MIRROR',
     meditation: 'Meditation & Breathing',
-    activities: 'Mental Activities',
+    activities: 'My Activity',
     journaling: 'Journaling',
     resources: 'Resources',
+    therapy_contact: 'Therapy Contact',
     community: 'Community',
     appointments: 'Appointments',
     goals: 'Goals',
@@ -54,21 +56,23 @@ export const TRANSLATIONS: TranslationsDict = {
     write_journal: 'Write in Journal',
     check_mood: 'Check Mood',
     talk_community: 'Talk to Community',
-    emergency_help: 'Emergency Crisis Support',
-    find_therapist: 'Find a Licensed Therapist',
+    quick_actions: 'Quick Actions',
+    emergency_help: '24/7 Helplines',
+    find_therapist: 'Find a Therapist',
+    book_session: 'Book Session',
     crisis_resources: 'Safety & Crisis Guide',
-    self_care_tools: 'Mindfulness Toolkit',
+    self_care_tools: 'MY MIRROR',
     breather_title: '1-Minute Breather',
     breather_desc: 'Take a minute to calm your mind with guided deep breathing',
     start_breathing: 'Start Breathing',
     my_profile: 'My Profile',
     preferences: 'Preferences',
     log_out: 'Log Out',
-    active_session: 'Active Sanctuary Session',
+    active_session: 'Signed in as',
     authenticated: 'Authenticated',
     doing_great: "You're doing great!",
     small_steps: 'Small steps make big changes.',
-    ai_sanctuary: 'AI Sanctuary Suite',
+    ai_sanctuary: 'Reflection & Emotion Check-In',
     roberta_classifier: 'Emotion Check-in',
     gemini_companion: 'AI Companion',
     recommended_resources: 'Recommended Resources',
@@ -622,14 +626,11 @@ interface LanguageContextType {
 const LanguageContext = createContext<LanguageContextType | undefined>(undefined);
 
 export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [currentLanguage, setCurrentLanguageState] = useState<string>(() => {
-    return localStorage.getItem('mindmitra_language') || 'en';
-  });
+  const [currentLanguage, setCurrentLanguageState] = useState<string>('en');
   const [isDrawerOpen, setIsDrawerOpen] = useState<boolean>(false);
 
   const setLanguage = (code: string) => {
     setCurrentLanguageState(code);
-    localStorage.setItem('mindmitra_language', code);
     document.documentElement.lang = code;
   };
 

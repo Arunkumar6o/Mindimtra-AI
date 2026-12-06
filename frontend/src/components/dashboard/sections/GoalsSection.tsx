@@ -18,7 +18,7 @@ interface GoalsSectionProps {
 }
 
 export const GoalsSection: React.FC<GoalsSectionProps> = ({ user }) => {
-  const userId = user?.id || '00000000-0000-0000-0000-000000000001';
+  const userId = user?.id || '';
 
   const [goals, setGoals] = useState<WellnessGoalRecord[]>([]);
   const [newTitle, setNewTitle] = useState<string>('');
@@ -91,7 +91,7 @@ export const GoalsSection: React.FC<GoalsSectionProps> = ({ user }) => {
           <div>
             <h3 className="text-base font-bold text-[#1B4332] flex items-center gap-2">
               <Award className="w-4 h-4 text-[#2D6A4F]" />
-              <span>Today's Sanctuary Goals & Streaks</span>
+              <span>Today's Goals & Streaks</span>
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
               Tap the checkmark to record your completion for today.

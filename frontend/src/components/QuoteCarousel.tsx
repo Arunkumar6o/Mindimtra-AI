@@ -118,12 +118,12 @@ export const QuoteCarousel: React.FC<QuoteCarouselProps> = ({ onTriggerLogin }) 
           </div>
 
           <div className="flex items-center gap-3">
-            <span className="text-xs text-emerald-100/80">Ready to track your mood and talk to AI?</span>
+            <span className="text-xs text-emerald-100/80">Ready to track your mood and chat with MindMitra?</span>
             <button
               onClick={onTriggerLogin}
               className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#2D6A4F] hover:bg-[#40916C] text-white border border-[#52B788]/40 transition-all cursor-pointer"
             >
-              Open Login Portal →
+              Sign In / Get Started →
             </button>
           </div>
 

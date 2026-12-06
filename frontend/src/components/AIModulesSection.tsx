@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { 
   BrainCircuit, 
   Sparkles, 
@@ -95,31 +95,34 @@ export const AIModulesSection: React.FC<AIModulesSectionProps> = ({ user }) => {
     setTimeout(() => setAnalysisToast(null), 3500);
   };
 
-  /**
-   * Load latest unified analysis on mount or user change
-   */
-  const loadUserData = useCallback(async () => {
-    try {
-      // Restore latest unified analysis
-      const latest = await getLatestAnalysis(userId);
-      if (latest) {
-        setUnifiedAnalysis(latest);
-      } else {
-        // Run initial analysis with available messages
-        const initial = await runUnifiedEmotionalAnalysis({
-          userId,
-          robertaSnapshot: analysisResult
-        });
-        setUnifiedAnalysis(initial);
-      }
-    } catch (e) {
-      console.warn('Error loading initial user emotional data:', e);
-    }
-  }, [userId]);
+  const initialSnapshotRef = useRef(analysisResult);
 
   useEffect(() => {
-    loadUserData();
-  }, [loadUserData]);
+    let cancelled = false;
+    const loadUserData = async () => {
+      try {
+        const latest = await getLatestAnalysis(userId);
+        if (cancelled) return;
+        if (latest) {
+          setUnifiedAnalysis(latest);
+        } else {
+          const initial = await runUnifiedEmotionalAnalysis({
+            userId,
+            robertaSnapshot: initialSnapshotRef.current
+          });
+          if (!cancelled) {
+            setUnifiedAnalysis(initial);
+          }
+        }
+      } catch (e) {
+        console.warn('Error loading initial user emotional data:', e);
+      }
+    };
+    void loadUserData();
+    return () => {
+      cancelled = true;
+    };
+  }, [userId]);
 
   // Warm up and monitor real DistilRoBERTa Transformers.js model
   useEffect(() => {
@@ -148,9 +151,9 @@ export const AIModulesSection: React.FC<AIModulesSectionProps> = ({ user }) => {
         robertaSnapshot: analysisResult
       });
       setUnifiedAnalysis(fresh);
-      triggerToast('Unified analysis updated from both conversation sources!');
-    } catch (e) {
-      triggerToast('Analysis updated using local emotional fusion engine.');
+      triggerToast('Insights refreshed from your reflections!');
+    } catch {
+      triggerToast('Insights updated.');
     } finally {
       setIsRefreshingAnalysis(false);
     }
@@ -179,7 +182,7 @@ export const AIModulesSection: React.FC<AIModulesSectionProps> = ({ user }) => {
 
     if (isListening) {
       if (recognitionInstance) {
-        try { recognitionInstance.stop(); } catch (e) {}
+        try { recognitionInstance.stop(); } catch { /* ignore */ }
       }
       setIsListening(false);
       setVoiceNotice('Voiceover stopped.');
@@ -244,7 +247,7 @@ export const AIModulesSection: React.FC<AIModulesSectionProps> = ({ user }) => {
 
       setRecognitionInstance(recognition);
       recognition.start();
-    } catch (err) {
+    } catch {
       setIsListening(false);
       setVoiceNotice('Could not start speech recognition.');
     }
@@ -328,10 +331,10 @@ export const AIModulesSection: React.FC<AIModulesSectionProps> = ({ user }) => {
             <span className="p-2 rounded-xl bg-[#E8F5E9] text-[#2D6A4F] border border-[#d8e8dc]">
               <Sparkles className="w-5 h-5" />
             </span>
-            <h2 className="text-xl font-bold text-[#1B4332]">Emotional Sanctuary Suite</h2>
+            <h2 className="text-xl font-bold text-[#1B4332]">Reflection & Emotion Check-In</h2>
           </div>
           <p className="text-xs text-slate-500 mt-1">
-            Reflect on your thoughts and feelings to gain meaningful, unified insights into your emotional balance.
+            Share what's on your mind to reflect on your feelings and view gentle well-being insights.
           </p>
         </div>
 
@@ -349,7 +352,7 @@ export const AIModulesSection: React.FC<AIModulesSectionProps> = ({ user }) => {
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <span className="font-extrabold text-[#1B4332]">Unified Emotional Well-being:</span>
+              <span className="font-extrabold text-[#1B4332]">Overall Emotional Balance:</span>
               <span className={`px-2 py-0.5 rounded-full text-white font-bold text-[11px] ${concernInfo.badgeColor}`}>
                 {unifiedAnalysis?.overall_score?.toFixed(1) || '3.5'} / 10
               </span>
@@ -367,7 +370,7 @@ export const AIModulesSection: React.FC<AIModulesSectionProps> = ({ user }) => {
           <button
             onClick={handleClearHistory}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-rose-50 border border-slate-200 hover:border-rose-200 text-slate-600 hover:text-rose-700 font-semibold text-xs transition-all shadow-xs cursor-pointer"
-            title="Clear all stored test messages to start fresh"
+            title="Clear check-in history to start fresh"
           >
             <RotateCcw className="w-3.5 h-3.5 text-slate-500 hover:text-rose-600" />
             <span>Reset History</span>
@@ -399,7 +402,7 @@ export const AIModulesSection: React.FC<AIModulesSectionProps> = ({ user }) => {
               {modelStatus.status === 'loading' && (
                 <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200 animate-pulse">
                   <RefreshCw className="w-3 h-3 animate-spin text-amber-600" />
-                  <span>Preparing emotional intelligence... {modelStatus.progressPercent > 0 ? `${modelStatus.progressPercent}%` : ''}</span>
+                  <span>Preparing emotion insights... {modelStatus.progressPercent > 0 ? `${modelStatus.progressPercent}%` : ''}</span>
                 </span>
               )}
               {modelStatus.status === 'ready' && (
@@ -498,7 +501,7 @@ export const AIModulesSection: React.FC<AIModulesSectionProps> = ({ user }) => {
               />
 
               <div className="space-y-2">
-                <span className="text-[11px] text-slate-500 font-medium">Try Sample Statements:</span>
+                <span className="text-[11px] text-slate-500 font-medium">Quick Reflection Prompts:</span>
                 <div className="flex flex-wrap gap-1.5">
                   {samplePrompts.map((prompt, idx) => (
                     <button
@@ -546,16 +549,16 @@ export const AIModulesSection: React.FC<AIModulesSectionProps> = ({ user }) => {
               {/* Card Header */}
               <div className="flex items-center justify-between border-b border-slate-200 pb-2.5">
                 <div>
-                  <h3 className="text-xs font-bold text-[#1B4332] flex items-center gap-2">
+                    <h3 className="text-xs font-bold text-[#1B4332] flex items-center gap-2">
                     <Sparkles className="w-4 h-4 text-amber-500" />
-                    <span>Unified Analysis Results</span>
+                    <span>Emotional Reflection Insights</span>
                   </h3>
-                  <p className="text-[10px] text-slate-400">Combined Journal & Companion Reflections</p>
+                  <p className="text-[10px] text-slate-400">From your check-ins & companion chats</p>
                 </div>
 
                 <div className="flex items-center gap-1.5">
                   <span className="text-[10px] bg-slate-100 text-slate-600 px-2 py-0.5 rounded font-medium">
-                    Unified Insights
+                    Personal Summary
                   </span>
                 </div>
               </div>
@@ -838,7 +841,7 @@ export const AIModulesSection: React.FC<AIModulesSectionProps> = ({ user }) => {
                           </span>
                         )}
                       </div>
-                      <p className="text-slate-600 font-mono italic truncate">
+                      <p className="text-slate-600 italic truncate">
                         "{analysisResult.scrubbed_text}"
                       </p>
                     </div>

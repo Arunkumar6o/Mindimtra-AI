@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { 
   Play, 
   Pause, 
@@ -80,7 +80,7 @@ const TECHNIQUES: TechniqueConfig[] = [
 ];
 
 export const MeditationSection: React.FC<MeditationSectionProps> = ({ user }) => {
-  const userId = user?.id || '00000000-0000-0000-0000-000000000001';
+  const userId = user?.id || '';
 
   const [selectedTechnique, setSelectedTechnique] = useState<BreathingTechnique>('4-7-8');
   const [targetDurationMinutes, setTargetDurationMinutes] = useState<number>(3);
@@ -102,8 +102,7 @@ export const MeditationSection: React.FC<MeditationSectionProps> = ({ user }) =>
 
   const activeTechConfig = TECHNIQUES.find(t => t.id === selectedTechnique) || TECHNIQUES[0];
 
-  // Play synthesized singing bowl chime bell via Web Audio API
-  const playChime = (frequency: number = 432, duration: number = 2.2) => {
+  const playChime = useCallback((frequency: number = 432, duration: number = 2.2) => {
     if (!isAudioEnabled) return;
     try {
       if (!audioCtxRef.current) {
@@ -128,8 +127,10 @@ export const MeditationSection: React.FC<MeditationSectionProps> = ({ user }) =>
 
       osc.start();
       osc.stop(ctx.currentTime + duration);
-    } catch (e) {}
-  };
+    } catch {
+      // Ignore audio errors
+    }
+  }, [isAudioEnabled]);
 
   // Load activity history on mount
   useEffect(() => {
@@ -186,7 +187,7 @@ export const MeditationSection: React.FC<MeditationSectionProps> = ({ user }) =>
     }
 
     return () => clearInterval(interval);
-  }, [isActive, secondsRemaining, currentPhaseIndex, activeTechConfig]);
+  }, [isActive, secondsRemaining, currentPhaseIndex, activeTechConfig, playChime]);
 
   // Save session to database on complete
   const handleSaveReflection = async () => {
@@ -530,7 +531,7 @@ export const MeditationSection: React.FC<MeditationSectionProps> = ({ user }) =>
                   disabled={hasSavedSession}
                   className="px-4 py-2 rounded-xl bg-[#2D6A4F] hover:bg-[#1B4332] text-white text-xs font-bold transition-all shadow-xs disabled:opacity-50 cursor-pointer"
                 >
-                  {hasSavedSession ? 'Saved to Sanctuary Database!' : 'Save Reflection'}
+                  {hasSavedSession ? 'Reflection Saved!' : 'Save Reflection'}
                 </button>
               </div>
             </div>
@@ -543,10 +544,10 @@ export const MeditationSection: React.FC<MeditationSectionProps> = ({ user }) =>
         <div className="flex items-center justify-between border-b border-slate-100 pb-3">
           <h3 className="text-sm font-bold text-[#1B4332] flex items-center gap-2">
             <Award className="w-4 h-4 text-[#2D6A4F]" />
-            <span>Recent Completed Sessions (Activity Logs)</span>
+            <span>Recent Completed Sessions</span>
           </h3>
           <span className="text-[11px] text-slate-500 font-medium">
-            Stored in Sanctuary Database
+            Saved Privately to Your History
           </span>
         </div>
 

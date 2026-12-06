@@ -165,7 +165,7 @@ export const LanguageDrawer: React.FC<LanguageDrawerProps> = ({ onLanguageChange
             <div className="p-3 rounded-2xl bg-[#eaf4eb] border border-[#d8e8dc] flex items-start gap-3">
               <Globe className="w-4 h-4 text-[#2D6A4F] shrink-0 mt-0.5" />
               <div className="text-[11px] text-slate-600 leading-snug">
-                Selecting a language updates all headers, cards, navigation buttons, and dynamic content automatically across the sanctuary platform.
+                Selecting a language updates headers, navigation items, and greeting labels across MindMitra automatically.
               </div>
             </div>
 
