@@ -1,4 +1,4 @@
-export type AssessmentStepNumber = 1 | 2 | 3 | 4 | 5;
+export type AssessmentStepNumber = 1 | 2 | 3 | 4 | 5 | 6;
 
 export type AssessmentCompletionState = 'idle' | 'checking' | 'incomplete' | 'completed' | 'error';
 
@@ -7,12 +7,14 @@ export type OnboardingPhase =
   | 'checking'
   | 'assessment'
   | 'chatbot_onboarding'
+  | 'ranking_summary'
   | 'completed'
   | 'error';
 
 export interface OnboardingStatusResult {
   assessmentCompleted: boolean;
   chatbotOnboardingCompleted: boolean;
+  rankingOnboardingCompleted: boolean;
   assessmentRecord: StoredInitialAssessmentRecord | null;
   error?: string;
 }
@@ -78,12 +80,19 @@ export interface WellnessPreferencesData {
   supportMethods: string[];
 }
 
+export interface FreeTextReflectionsData {
+  q1_emotional_wellbeing: string;
+  q2_stressors_worries: string;
+  q3_desired_improvements: string;
+}
+
 export interface InitialAssessmentFormData {
   generalDetails: GeneralDetailsData;
   physicalWellbeing: PhysicalWellbeingData;
   who5Responses: WHO5ResponsesMap;
   selfAnalysis: SelfAnalysisData;
   wellnessPreferences: WellnessPreferencesData;
+  freeTextReflections: FreeTextReflectionsData;
 }
 
 export interface StoredInitialAssessmentRecord {
@@ -135,6 +144,37 @@ export const ASSESSMENT_STEPS: AssessmentStepMeta[] = [
     step: 5,
     title: 'Wellness preferences',
     description: 'Your goals, activities, and preferred support'
+  },
+  {
+    step: 6,
+    title: 'Open reflections (Optional)',
+    description: 'Optional feelings & goals in your own words'
+  }
+];
+
+export const OPTIONAL_ASSESSMENT_FREETEXT_QUESTIONS: Array<{
+  key: keyof FreeTextReflectionsData;
+  number: string;
+  question: string;
+  placeholder: string;
+}> = [
+  {
+    key: 'q1_emotional_wellbeing',
+    number: '01',
+    question: 'Is there anything currently affecting your emotional well-being?',
+    placeholder: 'Optional — share any recent feelings, events, or thoughts on your mind...'
+  },
+  {
+    key: 'q2_stressors_worries',
+    number: '02',
+    question: 'What situations or experiences make you feel stressed, uncomfortable, or worried?',
+    placeholder: 'Optional — describe work, study, sleep, or daily situations that add pressure...'
+  },
+  {
+    key: 'q3_desired_improvements',
+    number: '03',
+    question: 'What would you most like to improve about your emotional well-being?',
+    placeholder: 'Optional — e.g. calmer evenings, better focus, handling stress gently...'
   }
 ];
 

@@ -19,15 +19,12 @@ import {
 } from 'lucide-react';
 import {
   resolveUserId,
-  saveConversationMessage,
   getStoredUserMessages,
-  runUnifiedEmotionalAnalysis,
-  getLatestAnalysis,
-  getConcernLevel,
+  runCompleteConversationAnalysis,
   clearUserConversationHistory,
-  type UnifiedAnalysisResult
+  type UnifiedConversationAnalysis
 } from '../../services/unifiedAnalysisService';
-import { classifyEmotionText } from '../../services/emotionModelService';
+import { generateFinalRankingViaBackend } from '../../services/emotionalAnalysisApi';
 import { sendCompanionMessage } from '../../services/geminiCompanionService';
 import { getUserPreferences } from '../../services/sanctuaryDbService';
 import { completeChatbotOnboarding } from '../../services/assessmentService';
@@ -113,7 +110,7 @@ export const AICompanionPage: React.FC<AICompanionPageProps> = ({
   ]);
   const [inputMsg, setInputMsg] = useState<string>('');
   const [isTyping, setIsTyping] = useState<boolean>(false);
-  const [unifiedAnalysis, setUnifiedAnalysis] = useState<UnifiedAnalysisResult | null>(null);
+  const [convAnalysis, setConvAnalysis] = useState<UnifiedConversationAnalysis | null>(null);
   const [hasCompletedInteraction, setHasCompletedInteraction] = useState<boolean>(false);
   const [isCompletingOnboarding, setIsCompletingOnboarding] = useState<boolean>(false);
   const [onboardingError, setOnboardingError] = useState<string | null>(null);
@@ -155,9 +152,8 @@ export const AICompanionPage: React.FC<AICompanionPageProps> = ({
           setHasCompletedInteraction(false);
         }
 
-        const latest = await getLatestAnalysis(userId);
-        if (!cancelled && latest) {
-          setUnifiedAnalysis(latest);
+        if (stored.latestConversationAnalysis) {
+          setConvAnalysis(stored.latestConversationAnalysis);
         }
       } catch (err) {
         console.warn('Error loading AI Companion history:', err);
@@ -192,30 +188,6 @@ export const AICompanionPage: React.FC<AICompanionPageProps> = ({
     if (!textToSend) setInputMsg('');
     setIsTyping(true);
 
-    let detectedEmotion = 'Calmness / Equilibrium';
-    let detectedConfidence = 70.0;
-    try {
-      const classified = await classifyEmotionText(text);
-      detectedEmotion = classified.primary_emotion;
-      detectedConfidence = classified.confidence;
-    } catch {
-      // Silently proceed if model still warming up
-    }
-
-    // 1. Save user message with source='gemini_companion'
-    try {
-      await saveConversationMessage({
-        userId,
-        source: 'gemini_companion',
-        role: 'user',
-        content: text,
-        detectedEmotion,
-        emotionConfidence: detectedConfidence
-      });
-    } catch (err) {
-      console.warn('Error saving companion user message:', err);
-    }
-
     let botText = '';
     let suggestedActions = [
       'Log this session in Mood Tracker',
@@ -249,30 +221,16 @@ export const AICompanionPage: React.FC<AICompanionPageProps> = ({
     setMessages((prev) => [...prev, geminiMsg]);
     setIsTyping(false);
 
-    // 2. Save companion assistant response
-    try {
-      await saveConversationMessage({
-        userId,
-        source: 'gemini_companion',
-        role: 'assistant',
-        content: botText
-      });
-    } catch {
-      // Ignore secondary save warnings
-    }
-
     // Initial onboarding interaction completed (user sent a reflection & received reply)
     setHasCompletedInteraction(true);
 
-    // 3. Update unified analysis incorporating companion reflection
-    try {
-      const updated = await runUnifiedEmotionalAnalysis({ userId });
-      setUnifiedAnalysis(updated);
-      if (!isOnboarding) {
-        showToast('Your companion reflection has been incorporated into your well-being score!');
+    if (!isOnboarding) {
+      try {
+        const updated = await runCompleteConversationAnalysis();
+        if (updated) setConvAnalysis(updated);
+      } catch {
+        // Non-fatal sync
       }
-    } catch {
-      // Non-fatal analysis sync
     }
   };
 
@@ -281,6 +239,13 @@ export const AICompanionPage: React.FC<AICompanionPageProps> = ({
 
     setOnboardingError(null);
     setIsCompletingOnboarding(true);
+
+    try {
+      await runCompleteConversationAnalysis().catch(() => null);
+      await generateFinalRankingViaBackend(true).catch(() => null);
+    } catch {
+      // Non-fatal pre-computation before transition
+    }
 
     const res = await completeChatbotOnboarding(user);
 
@@ -308,10 +273,6 @@ export const AICompanionPage: React.FC<AICompanionPageProps> = ({
       showToast('Conversation history reset.');
     }
   };
-
-  const concernInfo = unifiedAnalysis
-    ? getConcernLevel(unifiedAnalysis.overall_score)
-    : getConcernLevel(3.5);
 
   const starterPrompts = isOnboarding ? ONBOARDING_STARTER_PROMPTS : REGULAR_STARTER_PROMPTS;
 
@@ -429,12 +390,14 @@ export const AICompanionPage: React.FC<AICompanionPageProps> = ({
             <div className="flex items-center gap-2">
               {!isOnboarding && (
                 <>
-                  <span className="text-[11px] text-slate-600 bg-white border border-[#e5ebe6] px-2.5 py-1 rounded-full font-medium">
-                    Well-being Score:{' '}
-                    <strong className={concernInfo.textColor}>
-                      {unifiedAnalysis?.overall_score?.toFixed(1) || '3.5'}/10
-                    </strong>
-                  </span>
+                  {convAnalysis?.dominant_emotions?.[0] && (
+                    <span className="text-[11px] text-slate-600 bg-white border border-[#e5ebe6] px-2.5 py-1 rounded-full font-medium">
+                      Tone:{' '}
+                      <strong className="text-[#2D6A4F]">
+                        {convAnalysis.dominant_emotions[0]}
+                      </strong>
+                    </span>
+                  )}
                   <button
                     type="button"
                     onClick={() => void handleClearHistory()}
@@ -605,7 +568,7 @@ export const AICompanionPage: React.FC<AICompanionPageProps> = ({
                 </>
               ) : (
                 <>
-                  <span>Complete Onboarding & Enter Dashboard</span>
+                  <span>Complete Check-In & View Final Ranking</span>
                   <ArrowRight className="w-4 h-4" />
                 </>
               )}

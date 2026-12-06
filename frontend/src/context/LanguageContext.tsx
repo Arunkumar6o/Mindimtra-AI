@@ -32,6 +32,8 @@ export const TRANSLATIONS: TranslationsDict = {
     mood: 'Mood Tracking',
     self_care: 'Self-Care',
     my_mirror: 'MY MIRROR',
+    chatbot_analysis: 'Chatbot Analysis',
+    final_ranking: 'Final Ranking',
     meditation: 'Meditation & Breathing',
     activities: 'My Activity',
     journaling: 'Journaling',

@@ -14,12 +14,9 @@ import {
 } from 'lucide-react';
 import {
   resolveUserId,
-  saveConversationMessage,
   getStoredUserMessages,
-  runUnifiedEmotionalAnalysis,
   clearUserConversationHistory
 } from '../../services/unifiedAnalysisService';
-import { classifyEmotionText } from '../../services/emotionModelService';
 import { sendCompanionMessage } from '../../services/geminiCompanionService';
 import { getUserPreferences } from '../../services/sanctuaryDbService';
 import type { AuthUser } from '../../types/assessment';
@@ -146,29 +143,6 @@ export const FloatingAICompanion: React.FC<FloatingAICompanionProps> = ({ user }
     if (!textToSend) setInputMsg('');
     setIsTyping(true);
 
-    let detectedEmotion = 'Calmness / Equilibrium';
-    let detectedConfidence = 70.0;
-    try {
-      const classified = await classifyEmotionText(text);
-      detectedEmotion = classified.primary_emotion;
-      detectedConfidence = classified.confidence;
-    } catch {
-      // Model still warming up
-    }
-
-    try {
-      await saveConversationMessage({
-        userId,
-        source: 'gemini_companion',
-        role: 'user',
-        content: text,
-        detectedEmotion,
-        emotionConfidence: detectedConfidence
-      });
-    } catch (err) {
-      console.warn('Error saving companion message:', err);
-    }
-
     let botText = '';
     let suggestedActions = [
       'Try a 2-minute Guided Breathing session',
@@ -180,6 +154,8 @@ export const FloatingAICompanion: React.FC<FloatingAICompanionProps> = ({ user }
     try {
       const prefs = await getUserPreferences(userId).catch(() => null);
       const style = prefs?.communication_style || 'empathetic';
+      // Backend saves encrypted message, generates Gemini reply immediately, and
+      // queues asynchronous Level A RoBERTa message analysis without interrupting UX.
       const companionResult = await sendCompanionMessage(text, { style });
       botText = companionResult.replyText;
       suggestedActions = companionResult.suggestedActions;
@@ -200,18 +176,6 @@ export const FloatingAICompanion: React.FC<FloatingAICompanionProps> = ({ user }
 
     setMessages((prev) => [...prev, geminiMsg]);
     setIsTyping(false);
-
-    try {
-      await saveConversationMessage({
-        userId,
-        source: 'gemini_companion',
-        role: 'assistant',
-        content: botText
-      });
-      await runUnifiedEmotionalAnalysis({ userId });
-    } catch {
-      // Non-blocking sync
-    }
   };
 
   const handleResetChat = async () => {

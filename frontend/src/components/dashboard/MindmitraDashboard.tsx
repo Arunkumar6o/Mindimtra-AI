@@ -12,6 +12,7 @@ import { OneMinuteBreatherCard } from './OneMinuteBreatherCard';
 import { RecommendedResources } from './RecommendedResources';
 import { RecentActivityTimeline } from './RecentActivityTimeline';
 import { AIModulesSection } from '../AIModulesSection';
+import { FinalRankingSummaryCard } from './FinalRankingSummaryCard';
 import { LanguageDrawer } from './LanguageDrawer';
 import { CheckCircle2, X, ArrowLeft, LayoutDashboard } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
@@ -30,6 +31,7 @@ import { TherapyContactSection } from './sections/TherapyContactSection';
 import { CommunitySection } from './sections/CommunitySection';
 import { SettingsSection } from './sections/SettingsSection';
 import { WellnessActivitiesSection } from './sections/WellnessActivitiesSection';
+import { EmotionalAnalysisHub } from './sections/EmotionalAnalysisHub';
 
 interface MindmitraDashboardProps {
   user: { id?: string; email: string; name: string } | null;
@@ -41,6 +43,8 @@ const TAB_LABELS: Record<SidebarTab, string> = {
   dashboard: 'Dashboard',
   mood: 'Mood Tracking',
   'my-mirror': 'MY MIRROR',
+  'chatbot-analysis': 'Chatbot Analysis',
+  'final-ranking': 'Final Ranking',
   meditation: 'Meditation & Breathing',
   activities: 'My Activity',
   'therapy-contact': 'Therapy Contact',
@@ -185,6 +189,12 @@ export const MindmitraDashboard: React.FC<MindmitraDashboardProps> = ({
                 onOpenMoodCheckIn={() => navigateToTab('mood')}
               />
 
+              {/* Concise Latest Final Ranking Summary (Live Backend & DB Data) */}
+              <FinalRankingSummaryCard
+                onOpenFinalRanking={() => navigateToTab('final-ranking')}
+                onOpenChatbotAnalysis={() => navigateToTab('chatbot-analysis')}
+              />
+
               {/* Row 2: Quick Actions 4-Card Strip */}
               <QuickActionsStrip
                 onStartMeditation={() => navigateToTab('meditation')}
@@ -260,11 +270,22 @@ export const MindmitraDashboard: React.FC<MindmitraDashboardProps> = ({
                 </div>
               </div>
 
-              {/* Row 5: Reflection & Emotional Check-in */}
+              {/* Row 5: Quick Reflection & Emotion Check-In */}
               <div className="pt-2">
-                <AIModulesSection user={user} />
+                <AIModulesSection
+                  user={user}
+                  onOpenChatbotAnalysis={() => navigateToTab('chatbot-analysis')}
+                  onOpenFinalRanking={() => navigateToTab('final-ranking')}
+                />
               </div>
             </>
+          ) : activeSidebarTab === 'chatbot-analysis' || activeSidebarTab === 'final-ranking' ? (
+            <EmotionalAnalysisHub
+              key={activeSidebarTab}
+              user={user}
+              initialTab={activeSidebarTab}
+              onTabChange={(nextTab) => setActiveSidebarTab(nextTab)}
+            />
           ) : activeSidebarTab === 'meditation' ? (
             <MeditationSection user={user} onNavigateHome={() => navigateToTab('dashboard')} />
           ) : activeSidebarTab === 'activities' ? (

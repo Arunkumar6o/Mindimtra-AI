@@ -1,112 +1,122 @@
-import os
-import json
-import requests
-from flask import Blueprint, request, jsonify
-from utils.pii_sanitizer import sanitize_pii
+from flask import Blueprint, g, jsonify, request
 
-analysis_bp = Blueprint('analysis', __name__)
+from middleware.auth import require_auth
+from services.chatbot_analysis import analyze_complete_conversation
+from services.combined_analysis import (
+    compute_final_ranking,
+    get_latest_and_history_rankings,
+)
+from services.supabase_client import SupabaseError
 
-@analysis_bp.route('/unified', methods=['POST'])
-def unified_analysis():
-    data = request.get_json() or {}
-    messages = data.get('messages', [])
-    roberta_snapshot = data.get('robertaSnapshot')
-    previous_score = data.get('previousScore')
+analysis_bp = Blueprint("analysis", __name__)
 
-    if not messages:
+
+@analysis_bp.route("/unified", methods=["POST"])
+@require_auth
+def unified_chatbot_analysis():
+    """Run holistic Chatbot Conversation Analysis powered by the shared RoBERTa model."""
+    data = request.get_json(silent=True) or {}
+    conversation_id = data.get("conversation_id")
+    try:
+        res = analyze_complete_conversation(
+            user_id=g.auth_user["id"],
+            user_token=g.auth_token,
+            conversation_id=conversation_id,
+            use_gemini_summary=True,
+        )
+        return jsonify(res), 200
+    except SupabaseError as exc:
+        return jsonify({"success": False, "error": str(exc)}), exc.status_code
+    except RuntimeError as exc:
+        return jsonify({"success": False, "error": f"Model unavailable: {exc}"}), 503
+    except Exception as exc:
         return jsonify({
-            "success": True,
-            "analysis": None,
-            "source": "fallback_required",
-            "message": "No messages provided for analysis"
-        }), 200
+            "success": False,
+            "error": f"Chatbot conversation analysis failed ({type(exc).__name__}).",
+        }), 500
 
-    gemini_api_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("VITE_GEMINI_API_KEY", "")
-    analysis_json = None
 
-    if gemini_api_key:
-        try:
-            scrubbed_msgs = []
-            for idx, m in enumerate(messages):
-                s_res = sanitize_pii(m.get("content", ""))
-                scrubbed_msgs.append(f"Message {idx + 1} [Source: {m.get('source', 'unknown')}]: \"{s_res['sanitized']}\"")
+@analysis_bp.route("/final-ranking", methods=["POST"])
+@require_auth
+def generate_final_ranking():
+    """
+    Compute and persist a new Final Ranking combining:
+      Source 1 – Assessment Analysis (WHO-5 + structured MCQ + RoBERTa optional free-text)
+      Source 2 – Chatbot Analysis (individual + complete conversation RoBERTa profile)
+      Source 3 – Combined Synthesis (cross-source patterns, conflicts & support profile)
+    """
+    data = request.get_json(silent=True) or {}
+    persist = bool(data.get("persist", True))
 
-            conversation_context = "\n".join(scrubbed_msgs)
-            roberta_context = json.dumps(roberta_snapshot.get("emotions_breakdown", {})) if roberta_snapshot else "None"
+    try:
+        result = compute_final_ranking(
+            user_id=g.auth_user["id"],
+            user_token=g.auth_token,
+            persist=persist,
+        )
+        return jsonify(result), 200
+    except SupabaseError as exc:
+        return jsonify({"success": False, "error": str(exc)}), exc.status_code
+    except RuntimeError as exc:
+        return jsonify({"success": False, "error": f"Model unavailable: {exc}"}), 503
+    except Exception as exc:
+        return jsonify({
+            "success": False,
+            "error": f"Final ranking generation failed ({type(exc).__name__}).",
+        }), 500
 
-            system_prompt = f"""You are an expert, compassionate emotional well-being analysis engine for the MindMitra application.
-Analyze ONLY the user's messages across both sources (Emotion Classifier entries and Gemini Companion chat messages).
 
-Latest RoBERTa Transformer Detected Emotions: {roberta_context}
+@analysis_bp.route("/final-ranking/latest", methods=["GET"])
+@require_auth
+def fetch_latest_final_ranking():
+    """
+    Retrieve the latest stored Final Ranking snapshot + history, or compute a
+    fresh view if `refresh=1` is passed (never returns dummy scores).
+    """
+    refresh = request.args.get("refresh", "0") == "1"
+    persist = request.args.get("persist", "0") == "1"
 
-IMPORTANT SAFETY & COMPLIANCE RULES:
-1. Do NOT diagnose mental illnesses or clinical disorders (e.g. do not say "You have major depression" or "You have panic disorder").
-2. Compute an emotional well-being score on a 1–10 scale:
-   1 = very good / emotionally stable
-   10 = very concerning / high emotional distress
-   (1-2: Very positive / stable, 3-4: Generally stable, 5-6: Mild concern, 7-8: Significant concern, 9-10: High concern).
-3. Evaluate emotional dimensions from 1 to 10 each:
-   - anxiety_stress (1=none to 10=severe)
-   - sadness_grief (1=none to 10=severe)
-   - anger_frustration (1=calm to 10=high)
-   - fear_vulnerability (1=safe to 10=high)
-   - positive_emotion (1=depleted to 10=abundant)
-   - emotional_stability (1=volatile to 10=grounded)
-4. Determine trend (improving, stable, increasing_concern) comparing with previous score: {previous_score if previous_score is not None else 'none'}.
-5. Return strictly valid JSON adhering to this exact schema:
-{{
-  "overall_score": 7.0,
-  "concern_level": "Significant concern",
-  "summary": "Compassionate, non-clinical summary explaining emotional signals in 2-3 sentences.",
-  "dimensions": {{
-    "anxiety_stress": 8,
-    "sadness_grief": 6,
-    "anger_frustration": 4,
-    "fear_vulnerability": 7,
-    "positive_emotion": 3,
-    "emotional_stability": 5
-  }},
-  "dominant_emotions": ["Anxiety / Stress", "Fear / Vulnerability"],
-  "key_indicators": [
-    "Repeated expressions of workload pressure",
-    "Future-related deadline worry",
-    "Fatigue noted in conversation"
-  ],
-  "trend": "increasing_concern"
-}}
-
-Here are the user's messages:
-{conversation_context}"""
-
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key={gemini_api_key}"
-            resp = requests.post(
-                url,
-                json={
-                    "contents": [{"parts": [{"text": system_prompt}]}],
-                    "generationConfig": {
-                        "responseMimeType": "application/json",
-                        "temperature": 0.2
-                    }
-                },
-                timeout=15
+    try:
+        stored = get_latest_and_history_rankings(g.auth_user["id"], g.auth_token)
+        if refresh or not stored.get("latest"):
+            live = compute_final_ranking(
+                user_id=g.auth_user["id"],
+                user_token=g.auth_token,
+                persist=persist,
             )
+            return jsonify({
+                "success": True,
+                "latest": live["ranking"],
+                "previous_ranking": live.get("previous_ranking"),
+                "history": stored.get("history", []),
+                "pending_migrations": list(
+                    set((stored.get("pending_migrations") or []) + (live.get("pending_migrations") or []))
+                ),
+            }), 200
 
-            if resp.status_code == 200:
-                result = resp.json()
-                raw_text = (
-                    result.get("candidates", [{}])[0]
-                    .get("content", {})
-                    .get("parts", [{}])[0]
-                    .get("text", "")
-                )
-                if raw_text:
-                    analysis_json = json.loads(raw_text)
-        except Exception as e:
-            print(f"[Gemini Python Analysis] Error: {e}")
+        return jsonify(stored), 200
+    except SupabaseError as exc:
+        return jsonify({"success": False, "error": str(exc)}), exc.status_code
+    except RuntimeError as exc:
+        return jsonify({"success": False, "error": f"Model unavailable: {exc}"}), 503
+    except Exception as exc:
+        return jsonify({
+            "success": False,
+            "error": f"Failed to retrieve final ranking ({type(exc).__name__}).",
+        }), 500
 
-    return jsonify({
-        "success": True,
-        "analysis": analysis_json,
-        "source": "gemini_unified_engine" if analysis_json else "fallback_required"
-    }), 200
 
+@analysis_bp.route("/final-ranking/history", methods=["GET"])
+@require_auth
+def fetch_final_ranking_history():
+    limit = min(50, max(1, int(request.args.get("limit", "15"))))
+    try:
+        res = get_latest_and_history_rankings(g.auth_user["id"], g.auth_token, limit=limit)
+        return jsonify(res), 200
+    except SupabaseError as exc:
+        return jsonify({"success": False, "error": str(exc)}), exc.status_code
+    except Exception as exc:
+        return jsonify({
+            "success": False,
+            "error": f"Failed to fetch final ranking history ({type(exc).__name__}).",
+        }), 500

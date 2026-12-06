@@ -4,11 +4,11 @@
   "private": true,
   "description": "MindMitra - AI Companion for Emotional Well-being",
   "scripts": {
-    "dev": "npm --prefix frontend run dev",
+    "dev": "node scripts/dev.mjs",
     "dev:frontend": "npm --prefix frontend run dev",
     "dev:backend": "npm --prefix backend start",
     "build": "npm --prefix frontend run build",
-    "lint": "npm --prefix frontend run lint"
+    "lint": "npm --prefix frontend run lint",
+    "test:backend": "python -m unittest backend/python/tests/test_emotional_pipeline.py -v"
   }
 }
-

@@ -1,22 +1,41 @@
-from flask import Blueprint, request, jsonify
-from utils.pii_sanitizer import sanitize_pii
+from flask import Blueprint, jsonify, request
 
-emotion_bp = Blueprint('emotion', __name__)
+from middleware.auth import require_auth
+from services.emotion_analyzer import analyze_text_emotions
+from services.model_loader import get_model_status
 
-@emotion_bp.route('/analyze', methods=['POST'])
+emotion_bp = Blueprint("emotion", __name__)
+
+
+@emotion_bp.route("/status", methods=["GET"])
+def model_status():
+    return jsonify({"success": True, **get_model_status()}), 200
+
+
+@emotion_bp.route("/analyze", methods=["POST"])
+@require_auth
 def analyze_emotion():
-    data = request.get_json() or {}
-    text = data.get('text', '')
-    sanitized_res = sanitize_pii(text)
+    """
+    Analyze text emotions via the single shared backend RoBERTa model.
+    Enforces Bearer JWT authentication and server-side PII scrubbing.
+    """
+    data = request.get_json(silent=True) or {}
+    text = data.get("text", "")
+    if not isinstance(text, str) or not text.strip():
+        return jsonify({
+            "success": False,
+            "error": "Please provide non-empty text for emotion analysis.",
+        }), 400
 
-    return jsonify({
-        "success": True,
-        "client_inference_required": True,
-        "scrubbed_text": sanitized_res["sanitized"],
-        "pii_protected": sanitized_res["was_sanitized"],
-        "pii_entities_detected": sanitized_res["entities"],
-        "model_identifier": "nicky48/emotion-english-distilroberta-base-ONNX",
-        "model_used": "DistilRoBERTa-base (Transformers.js ONNX Runtime)",
-        "nlp_engine": "ONNX Runtime WebAssembly Engine (Transformers.js)"
-    }), 200
-
+    try:
+        result = analyze_text_emotions(text)
+        return jsonify(result), 200
+    except RuntimeError as exc:
+        return jsonify({"success": False, "error": f"Model unavailable: {exc}"}), 503
+    except ValueError as exc:
+        return jsonify({"success": False, "error": str(exc)}), 400
+    except Exception as exc:
+        return jsonify({
+            "success": False,
+            "error": f"Emotion inference failed ({type(exc).__name__}).",
+        }), 500

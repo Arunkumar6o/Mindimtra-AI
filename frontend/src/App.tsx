@@ -4,6 +4,7 @@ import { LandingPage } from './components/LandingPage';
 import { MindmitraDashboard } from './components/dashboard/MindmitraDashboard';
 import { AssessmentLayout } from './components/assessment/AssessmentLayout';
 import { AICompanionPage } from './components/companion/AICompanionPage';
+import { PostChatbotRankingPage } from './components/companion/PostChatbotRankingPage';
 import { FloatingAICompanion } from './components/companion/FloatingAICompanion';
 import { useAssessmentStatus } from './hooks/useAssessmentStatus';
 import {
@@ -33,10 +34,19 @@ function isCompanionRouteRequested(): boolean {
   return path.startsWith('/companion') || path.startsWith('/ai-companion') || hash.includes('companion');
 }
 
+function isRankingRouteRequested(): boolean {
+  const path = window.location.pathname.toLowerCase();
+  const hash = window.location.hash.toLowerCase();
+  return path.startsWith('/ranking') || hash.includes('ranking');
+}
+
 function AppContent() {
   const { setLanguage } = useLanguage();
   const [activeOption, setActiveOption] = useState<string>(() =>
-    isDashboardRouteRequested() || isAssessmentRouteRequested() || isCompanionRouteRequested()
+    isDashboardRouteRequested() ||
+    isAssessmentRouteRequested() ||
+    isCompanionRouteRequested() ||
+    isRankingRouteRequested()
       ? 'login'
       : 'option1'
   );
@@ -51,7 +61,8 @@ function AppContent() {
     error: assessmentError,
     refreshStatus,
     markCompleted,
-    markChatbotOnboardingCompleted
+    markChatbotOnboardingCompleted,
+    markRankingOnboardingCompleted
   } = useAssessmentStatus(user);
 
   // Restore authoritative Supabase Auth session on mount
@@ -87,7 +98,8 @@ function AppContent() {
           !restoredUser &&
           (isDashboardRouteRequested() ||
             isAssessmentRouteRequested() ||
-            isCompanionRouteRequested())
+            isCompanionRouteRequested() ||
+            isRankingRouteRequested())
         ) {
           setActiveOption('login');
         }
@@ -144,7 +156,10 @@ function AppContent() {
     const handleRouteChange = () => {
       if (
         !user &&
-        (isDashboardRouteRequested() || isAssessmentRouteRequested() || isCompanionRouteRequested())
+        (isDashboardRouteRequested() ||
+          isAssessmentRouteRequested() ||
+          isCompanionRouteRequested() ||
+          isRankingRouteRequested())
       ) {
         setActiveOption('login');
       }
@@ -164,7 +179,12 @@ function AppContent() {
     const currentPath = window.location.pathname;
 
     if (!user) {
-      if (isDashboardRouteRequested() || isAssessmentRouteRequested() || isCompanionRouteRequested()) {
+      if (
+        isDashboardRouteRequested() ||
+        isAssessmentRouteRequested() ||
+        isCompanionRouteRequested() ||
+        isRankingRouteRequested()
+      ) {
         if (currentPath !== '/') {
           window.history.replaceState(null, '', '/');
         }
@@ -182,6 +202,13 @@ function AppContent() {
     if (onboardingPhase === 'chatbot_onboarding') {
       if (currentPath !== '/companion') {
         window.history.replaceState(null, '', '/companion');
+      }
+      return;
+    }
+
+    if (onboardingPhase === 'ranking_summary') {
+      if (currentPath !== '/ranking') {
+        window.history.replaceState(null, '', '/ranking');
       }
       return;
     }
@@ -232,6 +259,17 @@ function AppContent() {
 
   const handleChatbotOnboardingCompleted = () => {
     markChatbotOnboardingCompleted();
+    if (window.location.pathname !== '/ranking') {
+      window.history.pushState(null, '', '/ranking');
+    }
+    setOnboardingToast('Check-in complete! Review your personalized Final Ranking below.');
+    setTimeout(() => {
+      setOnboardingToast(null);
+    }, 4000);
+  };
+
+  const handleRankingOnboardingCompleted = () => {
+    markRankingOnboardingCompleted();
     if (window.location.pathname !== '/dashboard') {
       window.history.pushState(null, '', '/dashboard');
     }
@@ -348,6 +386,17 @@ function AppContent() {
           isOnboarding={true}
           assessmentRecord={assessmentRecord}
           onCompleteOnboarding={handleChatbotOnboardingCompleted}
+          onLogout={handleLogout}
+        />
+      );
+    }
+
+    if (onboardingPhase === 'ranking_summary') {
+      return (
+        <PostChatbotRankingPage
+          user={user}
+          assessmentRecord={assessmentRecord}
+          onContinueToDashboard={handleRankingOnboardingCompleted}
           onLogout={handleLogout}
         />
       );

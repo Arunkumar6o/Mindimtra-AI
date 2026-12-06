@@ -7,6 +7,7 @@ import { PhysicalWellbeingStep } from './PhysicalWellbeingStep';
 import { WHO5AssessmentStep } from './WHO5AssessmentStep';
 import { SelfAnalysisStep } from './SelfAnalysisStep';
 import { WellnessPreferencesStep } from './WellnessPreferencesStep';
+import { FreeTextReflectionsStep } from './FreeTextReflectionsStep';
 import { useLanguage } from '../../context/LanguageContext';
 import {
   createInitialAssessmentFormData,
@@ -117,7 +118,7 @@ export const AssessmentLayout: React.FC<AssessmentLayoutProps> = ({
     setValidationError(null);
     setCompletedSteps((prev) => (prev.includes(currentStep) ? prev : [...prev, currentStep]));
 
-    if (currentStep < 5) {
+    if (currentStep < 6) {
       const nextStep = (currentStep + 1) as AssessmentStepNumber;
       setCurrentStep(nextStep);
       void saveAssessmentDraft(user, nextStep, formData);
@@ -146,11 +147,12 @@ export const AssessmentLayout: React.FC<AssessmentLayoutProps> = ({
     }
   };
 
-  const handleSubmit = async () => {
+  const handleSubmit = async (skipOptionalFreeText = false) => {
     setSubmitError(null);
     const err = validateAssessmentStep(5, formData);
     if (err) {
       setValidationError(err);
+      setCurrentStep(5);
       scrollToTop();
       return;
     }
@@ -158,7 +160,7 @@ export const AssessmentLayout: React.FC<AssessmentLayoutProps> = ({
     setValidationError(null);
     setIsSubmitting(true);
 
-    const result = await submitInitialAssessment(user, formData);
+    const result = await submitInitialAssessment(user, formData, { skipOptionalFreeText });
 
     setIsSubmitting(false);
 
@@ -211,7 +213,7 @@ export const AssessmentLayout: React.FC<AssessmentLayoutProps> = ({
             <div className="pb-4 border-b border-[#e5ebe6] flex items-center justify-between gap-3">
               <div>
                 <p className="text-[11px] font-bold uppercase tracking-wider text-[#2D6A4F]">
-                  Step {currentStep} of 5
+                  Step {currentStep} of 6
                 </p>
                 <h2 className="text-xl sm:text-2xl font-extrabold text-[#1B4332] tracking-tight mt-0.5">
                   {activeStepMeta.title}
@@ -278,15 +280,26 @@ export const AssessmentLayout: React.FC<AssessmentLayoutProps> = ({
                   }
                 />
               )}
+
+              {currentStep === 6 && (
+                <FreeTextReflectionsStep
+                  data={formData.freeTextReflections}
+                  onChange={(freeTextReflections) =>
+                    setFormData((prev) => ({ ...prev, freeTextReflections }))
+                  }
+                />
+              )}
             </div>
           </div>
 
           <AssessmentNavigation
             currentStep={currentStep}
+            totalSteps={6}
             isSubmitting={isSubmitting}
             onBack={handleBack}
             onNext={handleNext}
-            onSubmit={handleSubmit}
+            onSubmit={() => void handleSubmit(false)}
+            onSkipAndSubmit={() => void handleSubmit(true)}
           />
         </main>
       </div>

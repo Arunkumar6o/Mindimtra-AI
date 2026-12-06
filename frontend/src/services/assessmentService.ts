@@ -1,4 +1,5 @@
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
+import { analyzeAssessmentViaBackend } from './emotionalAnalysisApi';
 import {
   INITIAL_ASSESSMENT_VERSION,
   WHO5_OPTIONS,
@@ -47,6 +48,11 @@ export function createInitialAssessmentFormData(preferredLanguage = 'en'): Initi
       dailyAvailableTime: '',
       preferredFrequency: '',
       supportMethods: []
+    },
+    freeTextReflections: {
+      q1_emotional_wellbeing: '',
+      q2_stressors_worries: '',
+      q3_desired_improvements: ''
     }
   };
 }
@@ -154,6 +160,9 @@ export function validateAssessmentStep(
       if (supportMethods.length === 0) return 'Please select at least one preferred support method.';
       return null;
     }
+    case 6:
+      // All 3 descriptive questions on Step 6 are optional; users may skip any or all
+      return null;
     default:
       return null;
   }
@@ -341,7 +350,7 @@ export async function loadAssessmentDraft(
     const defaults = createInitialAssessmentFormData(fallbackLanguage);
     const custom = (row as any).custom_responses || {};
     const step =
-      custom.currentStep && [1, 2, 3, 4, 5].includes(custom.currentStep)
+      custom.currentStep && [1, 2, 3, 4, 5, 6].includes(custom.currentStep)
         ? (custom.currentStep as AssessmentStepNumber)
         : 1;
 
@@ -353,7 +362,8 @@ export async function loadAssessmentDraft(
         physicalWellbeing: { ...defaults.physicalWellbeing, ...custom.physicalWellbeing },
         who5Responses: { ...defaults.who5Responses, ...(row as any).who5_responses },
         selfAnalysis: { ...defaults.selfAnalysis, ...custom.selfAnalysis },
-        wellnessPreferences: { ...defaults.wellnessPreferences, ...custom.wellnessPreferences }
+        wellnessPreferences: { ...defaults.wellnessPreferences, ...custom.wellnessPreferences },
+        freeTextReflections: { ...defaults.freeTextReflections, ...custom.freeTextReflections }
       }
     };
   } catch {
@@ -479,7 +489,8 @@ export async function checkInitialAssessmentStatus(user: AuthUser): Promise<{
 
 export async function submitInitialAssessment(
   user: AuthUser,
-  formData: InitialAssessmentFormData
+  formData: InitialAssessmentFormData,
+  options?: { skipOptionalFreeText?: boolean }
 ): Promise<{
   success: boolean;
   record?: StoredInitialAssessmentRecord;
@@ -718,7 +729,19 @@ export async function submitInitialAssessment(
       // Non-fatal if migration 022 columns aren't applied yet
     }
 
-    // 7. Sync preferred language & activity preferences into public.user_preferences
+    // 7. Run shared Python backend RoBERTa assessment analysis + AES-256-GCM encryption of optional answers
+    if (insertedAssessmentId) {
+      const freeTextPayload = options?.skipOptionalFreeText
+        ? { q1_emotional_wellbeing: '', q2_stressors_worries: '', q3_desired_improvements: '' }
+        : formData.freeTextReflections;
+      try {
+        await analyzeAssessmentViaBackend(insertedAssessmentId, freeTextPayload);
+      } catch (analysisErr: any) {
+        console.warn('Backend assessment emotion analysis notice:', analysisErr?.message || analysisErr);
+      }
+    }
+
+    // 8. Sync preferred language & activity preferences into public.user_preferences
     try {
       await supabase.from('user_preferences').upsert(
         [
@@ -764,6 +787,7 @@ export async function checkOnboardingStatus(user: AuthUser): Promise<OnboardingS
     return {
       assessmentCompleted: false,
       chatbotOnboardingCompleted: false,
+      rankingOnboardingCompleted: false,
       assessmentRecord: null
     };
   }
@@ -772,6 +796,7 @@ export async function checkOnboardingStatus(user: AuthUser): Promise<OnboardingS
     return {
       assessmentCompleted: false,
       chatbotOnboardingCompleted: false,
+      rankingOnboardingCompleted: false,
       assessmentRecord: null,
       error: 'Supabase is not configured. Please check your environment configuration.'
     };
@@ -782,6 +807,7 @@ export async function checkOnboardingStatus(user: AuthUser): Promise<OnboardingS
     return {
       assessmentCompleted: false,
       chatbotOnboardingCompleted: false,
+      rankingOnboardingCompleted: false,
       assessmentRecord: null,
       error: 'Unable to verify your authenticated session. Please sign in again.'
     };
@@ -792,6 +818,7 @@ export async function checkOnboardingStatus(user: AuthUser): Promise<OnboardingS
     return {
       assessmentCompleted: false,
       chatbotOnboardingCompleted: false,
+      rankingOnboardingCompleted: false,
       assessmentRecord: null,
       error: assessRes.error
     };
@@ -799,10 +826,11 @@ export async function checkOnboardingStatus(user: AuthUser): Promise<OnboardingS
 
   let assessmentCompleted = assessRes.completed;
   let chatbotOnboardingCompleted = false;
+  let rankingOnboardingCompleted = false;
 
   const { data: profileData, error: profileErr } = await supabase
     .from('profiles')
-    .select('assessment_completed, chatbot_onboarding_completed')
+    .select('assessment_completed, chatbot_onboarding_completed, ranking_onboarding_viewed')
     .eq('id', authUid)
     .maybeSingle();
 
@@ -810,28 +838,61 @@ export async function checkOnboardingStatus(user: AuthUser): Promise<OnboardingS
     if (profileData) {
       assessmentCompleted = assessmentCompleted || Boolean((profileData as any).assessment_completed);
       chatbotOnboardingCompleted = Boolean((profileData as any).chatbot_onboarding_completed);
+      // Only show ranking_summary on login if explicitly marked pending or newly completed without viewing
+      rankingOnboardingCompleted = chatbotOnboardingCompleted
+        ? Boolean((profileData as any).ranking_onboarding_viewed)
+        : false;
     }
   } else if (profileErr.code === '42703' || profileErr.message?.includes('column')) {
-    const { data: convMarker, error: convErr } = await supabase
+    const { data: convMarkers, error: convErr } = await supabase
       .from('conversations')
-      .select('id')
+      .select('id, summary')
       .eq('user_id', authUid)
-      .eq('summary', 'chatbot_onboarding_completed')
-      .limit(1);
+      .in('summary', [
+        'chatbot_onboarding_completed',
+        'ranking_onboarding_pending',
+        'ranking_onboarding_completed'
+      ]);
 
     if (convErr) {
       return {
         assessmentCompleted,
         chatbotOnboardingCompleted: false,
+        rankingOnboardingCompleted: false,
         assessmentRecord: assessRes.record,
-        error: `Failed to verify chatbot onboarding status: ${convErr.message}`
+        error: `Failed to verify onboarding status: ${convErr.message}`
       };
     }
-    chatbotOnboardingCompleted = Boolean(convMarker && convMarker.length > 0);
+
+    const summaries = new Set((convMarkers || []).map((c: any) => c.summary));
+    if (summaries.has('chatbot_onboarding_completed')) {
+      chatbotOnboardingCompleted = true;
+    } else {
+      const { data: pBasic } = await supabase
+        .from('profiles')
+        .select('assessment_completed, chatbot_onboarding_completed')
+        .eq('id', authUid)
+        .maybeSingle();
+      if (pBasic) {
+        assessmentCompleted = assessmentCompleted || Boolean((pBasic as any).assessment_completed);
+        chatbotOnboardingCompleted = Boolean((pBasic as any).chatbot_onboarding_completed);
+      }
+    }
+
+    // Returning users who already finished chatbot onboarding go straight to Dashboard
+    // unless 'ranking_onboarding_pending' is explicitly set right after finishing the chatbot.
+    if (summaries.has('ranking_onboarding_completed')) {
+      rankingOnboardingCompleted = true;
+    } else if (summaries.has('ranking_onboarding_pending')) {
+      rankingOnboardingCompleted = false;
+    } else {
+      rankingOnboardingCompleted = chatbotOnboardingCompleted;
+    }
   } else {
     return {
       assessmentCompleted,
       chatbotOnboardingCompleted: false,
+      rankingOnboardingCompleted: false,
       assessmentRecord: assessRes.record,
       error: `Failed to verify onboarding status: ${profileErr.message}`
     };
@@ -840,6 +901,8 @@ export async function checkOnboardingStatus(user: AuthUser): Promise<OnboardingS
   return {
     assessmentCompleted,
     chatbotOnboardingCompleted: assessmentCompleted && chatbotOnboardingCompleted,
+    rankingOnboardingCompleted:
+      assessmentCompleted && chatbotOnboardingCompleted && rankingOnboardingCompleted,
     assessmentRecord: assessRes.record
   };
 }
@@ -873,7 +936,8 @@ export async function completeChatbotOnboarding(user: AuthUser): Promise<{
     .update({
       assessment_completed: true,
       chatbot_onboarding_completed: true,
-      chatbot_onboarding_completed_at: completedAt
+      chatbot_onboarding_completed_at: completedAt,
+      ranking_onboarding_viewed: false
     })
     .eq('id', authUid);
 
@@ -882,11 +946,109 @@ export async function completeChatbotOnboarding(user: AuthUser): Promise<{
   }
 
   if (updateErr.code === '42703' || updateErr.message?.includes('column')) {
+    // Fallback if migration 022/026 columns aren't applied yet
+    await supabase
+      .from('profiles')
+      .update({
+        assessment_completed: true,
+        chatbot_onboarding_completed: true,
+        chatbot_onboarding_completed_at: completedAt
+      })
+      .eq('id', authUid);
+
+    const { data: existingMarkers } = await supabase
+      .from('conversations')
+      .select('id, summary')
+      .eq('user_id', authUid)
+      .in('summary', ['chatbot_onboarding_completed', 'ranking_onboarding_pending', 'ranking_onboarding_completed']);
+
+    const existingSummaries = new Set((existingMarkers || []).map((m: any) => m.summary));
+    const inserts = [];
+
+    if (!existingSummaries.has('chatbot_onboarding_completed')) {
+      inserts.push({
+        user_id: authUid,
+        title: 'Initial AI Companion Onboarding',
+        status: 'active',
+        summary: 'chatbot_onboarding_completed'
+      });
+    }
+    if (!existingSummaries.has('ranking_onboarding_pending') && !existingSummaries.has('ranking_onboarding_completed')) {
+      inserts.push({
+        user_id: authUid,
+        title: 'Post-Chatbot Ranking Pending',
+        status: 'active',
+        summary: 'ranking_onboarding_pending'
+      });
+    }
+
+    if (inserts.length > 0) {
+      const { error: convInsertErr } = await supabase.from('conversations').insert(inserts);
+      if (convInsertErr) {
+        return {
+          success: false,
+          error: `Could not save chatbot onboarding status: ${convInsertErr.message}`
+        };
+      }
+    }
+    return { success: true };
+  }
+
+  return {
+    success: false,
+    error: `Could not save chatbot onboarding status: ${updateErr.message}`
+  };
+}
+
+export async function completeRankingOnboarding(user: AuthUser): Promise<{
+  success: boolean;
+  error?: string;
+}> {
+  if (!user) {
+    return { success: false, error: 'You must be signed in to complete onboarding.' };
+  }
+
+  if (!isSupabaseConfigured()) {
+    return { success: false, error: 'Supabase is not configured.' };
+  }
+
+  const authUid = await resolveSupabaseAuthUserId(user);
+  if (!authUid) {
+    return {
+      success: false,
+      error: 'Your session expired. Please sign in again.'
+    };
+  }
+
+  const completedAt = new Date().toISOString();
+  await ensureProfileExists(authUid, user);
+
+  const { error: updateErr } = await supabase
+    .from('profiles')
+    .update({
+      assessment_completed: true,
+      chatbot_onboarding_completed: true,
+      ranking_onboarding_viewed: true,
+      ranking_onboarding_completed_at: completedAt
+    })
+    .eq('id', authUid);
+
+  if (!updateErr) {
+    return { success: true };
+  }
+
+  if (updateErr.code === '42703' || updateErr.message?.includes('column')) {
+    await supabase
+      .from('conversations')
+      .delete()
+      .eq('user_id', authUid)
+      .eq('summary', 'ranking_onboarding_pending');
+
     const { data: existingMarker } = await supabase
       .from('conversations')
       .select('id')
       .eq('user_id', authUid)
-      .eq('summary', 'chatbot_onboarding_completed')
+      .eq('summary', 'ranking_onboarding_completed')
       .limit(1);
 
     if (existingMarker && existingMarker.length > 0) {
@@ -896,16 +1058,16 @@ export async function completeChatbotOnboarding(user: AuthUser): Promise<{
     const { error: convInsertErr } = await supabase.from('conversations').insert([
       {
         user_id: authUid,
-        title: 'Initial AI Companion Onboarding',
+        title: 'Final Ranking Review Onboarding',
         status: 'active',
-        summary: 'chatbot_onboarding_completed'
+        summary: 'ranking_onboarding_completed'
       }
     ]);
 
     if (convInsertErr) {
       return {
         success: false,
-        error: `Could not save chatbot onboarding status: ${convInsertErr.message}`
+        error: `Could not save ranking review status: ${convInsertErr.message}`
       };
     }
     return { success: true };
@@ -913,6 +1075,6 @@ export async function completeChatbotOnboarding(user: AuthUser): Promise<{
 
   return {
     success: false,
-    error: `Could not save chatbot onboarding status: ${updateErr.message}`
+    error: `Could not save ranking review status: ${updateErr.message}`
   };
 }

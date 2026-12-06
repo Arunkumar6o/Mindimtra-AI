@@ -1,11 +1,11 @@
 import React from 'react';
 import { QuoteCarousel } from './QuoteCarousel';
-import { 
-  ShieldCheck, 
-  BrainCircuit, 
-  MessageSquareHeart, 
-  Lock, 
-  Sparkles, 
+import {
+  ShieldCheck,
+  BrainCircuit,
+  MessageSquareHeart,
+  Lock,
+  Sparkles,
   Activity,
   LogIn,
   ArrowRight
@@ -18,21 +18,21 @@ interface LandingPageProps {
 export const LandingPage: React.FC<LandingPageProps> = ({ onOpenLogin }) => {
   return (
     <div className="space-y-12 max-w-7xl mx-auto px-4 sm:px-6 py-6 animate-fadeIn">
-      
+
       {/* Hero Welcome Header */}
       <div className="text-center space-y-5 max-w-3xl mx-auto pt-2">
         <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-[#E8F5E9] border border-[#C8E6C9] text-[#2D6A4F] text-xs font-semibold shadow-xs">
           <Sparkles className="w-4 h-4 text-[#2D6A4F]" />
           <span>Your Safe Haven for Mental & Emotional Health</span>
         </div>
-        
+
         <h1 className="text-4xl sm:text-5xl md:text-6xl font-extrabold tracking-tight text-[#1B4332] leading-tight">
           Nurture Your Mind with <br />
           <span className="bg-gradient-to-r from-[#2D6A4F] via-[#1B4332] to-[#40916C] bg-clip-text text-transparent">
             AI-Powered Empathy & Insights
           </span>
         </h1>
-        
+
         <p className="text-base sm:text-lg text-[#557B69] max-w-2xl mx-auto leading-relaxed">
           Mindmitra is developing  to support your mental wellbeing journey.
         </p>
@@ -55,9 +55,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onOpenLogin }) => {
 
       {/* Mental Wellbeing Feature Highlights */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6 pt-2">
-        
+
         {/* Card 1: Emotion Intelligence */}
-        <div 
+        <div
           onClick={onOpenLogin}
           className="p-6 rounded-3xl bg-white border border-[#E5EBE6] hover:border-[#2D6A4F]/40 shadow-xs hover:shadow-md transition-all cursor-pointer group space-y-3"
         >
@@ -77,7 +77,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onOpenLogin }) => {
         </div>
 
         {/* Card 2: AI Dialogue */}
-        <div 
+        <div
           onClick={onOpenLogin}
           className="p-6 rounded-3xl bg-white border border-[#E5EBE6] hover:border-[#2D6A4F]/40 shadow-xs hover:shadow-md transition-all cursor-pointer group space-y-3"
         >
@@ -97,7 +97,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onOpenLogin }) => {
         </div>
 
         {/* Card 3: Privacy First */}
-        <div 
+        <div
           onClick={onOpenLogin}
           className="p-6 rounded-3xl bg-white border border-[#E5EBE6] hover:border-[#2D6A4F]/40 shadow-xs hover:shadow-md transition-all cursor-pointer group space-y-3"
         >

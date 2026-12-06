@@ -24,7 +24,7 @@ import {
   saveActivityLogToDb,
   type JournalEntryRecord
 } from '../../../services/sanctuaryDbService';
-import { classifyEmotionText } from '../../../services/emotionModelService';
+import { analyzeEmotionViaBackend } from '../../../services/emotionalAnalysisApi';
 
 export type MirrorTab = 'journal' | 'grounding' | 'pmr';
 
@@ -244,7 +244,7 @@ export const MyMirrorSection: React.FC<MyMirrorSectionProps> = ({
     setIsSaving(true);
     let detectedEmotion = 'Calmness / Equilibrium';
     try {
-      const res = await classifyEmotionText(content);
+      const res = await analyzeEmotionViaBackend(content);
       detectedEmotion = res.primary_emotion;
     } catch {
       // Proceed with default emotion label

@@ -12,11 +12,13 @@ export interface UseAssessmentStatusResult {
   phase: OnboardingPhase;
   assessmentCompleted: boolean;
   chatbotOnboardingCompleted: boolean;
+  rankingOnboardingCompleted: boolean;
   assessmentRecord: StoredInitialAssessmentRecord | null;
   error: string | null;
   refreshStatus: () => Promise<void>;
   markCompleted: (record: StoredInitialAssessmentRecord) => void;
   markChatbotOnboardingCompleted: () => void;
+  markRankingOnboardingCompleted: () => void;
 }
 
 interface InternalStatusState {
@@ -24,13 +26,19 @@ interface InternalStatusState {
   phase: OnboardingPhase;
   assessmentCompleted: boolean;
   chatbotOnboardingCompleted: boolean;
+  rankingOnboardingCompleted: boolean;
   assessmentRecord: StoredInitialAssessmentRecord | null;
   error: string | null;
 }
 
-function resolvePhase(assessmentCompleted: boolean, chatbotOnboardingCompleted: boolean): OnboardingPhase {
+function resolvePhase(
+  assessmentCompleted: boolean,
+  chatbotOnboardingCompleted: boolean,
+  rankingOnboardingCompleted: boolean
+): OnboardingPhase {
   if (!assessmentCompleted) return 'assessment';
   if (!chatbotOnboardingCompleted) return 'chatbot_onboarding';
+  if (!rankingOnboardingCompleted) return 'ranking_summary';
   return 'completed';
 }
 
@@ -44,6 +52,7 @@ export function useAssessmentStatus(user: AuthUser | null): UseAssessmentStatusR
     phase: 'idle',
     assessmentCompleted: false,
     chatbotOnboardingCompleted: false,
+    rankingOnboardingCompleted: false,
     assessmentRecord: null,
     error: null
   });
@@ -55,6 +64,7 @@ export function useAssessmentStatus(user: AuthUser | null): UseAssessmentStatusR
         phase: 'idle',
         assessmentCompleted: false,
         chatbotOnboardingCompleted: false,
+        rankingOnboardingCompleted: false,
         assessmentRecord: null,
         error: null
       });
@@ -80,6 +90,7 @@ export function useAssessmentStatus(user: AuthUser | null): UseAssessmentStatusR
         phase: 'error',
         assessmentCompleted: result.assessmentCompleted,
         chatbotOnboardingCompleted: result.chatbotOnboardingCompleted,
+        rankingOnboardingCompleted: result.rankingOnboardingCompleted,
         assessmentRecord: result.assessmentRecord,
         error: result.error
       });
@@ -88,9 +99,14 @@ export function useAssessmentStatus(user: AuthUser | null): UseAssessmentStatusR
 
     setState({
       forUserKey: currentUserKey,
-      phase: resolvePhase(result.assessmentCompleted, result.chatbotOnboardingCompleted),
+      phase: resolvePhase(
+        result.assessmentCompleted,
+        result.chatbotOnboardingCompleted,
+        result.rankingOnboardingCompleted
+      ),
       assessmentCompleted: result.assessmentCompleted,
       chatbotOnboardingCompleted: result.chatbotOnboardingCompleted,
+      rankingOnboardingCompleted: result.rankingOnboardingCompleted,
       assessmentRecord: result.assessmentRecord,
       error: null
     });
@@ -118,6 +134,7 @@ export function useAssessmentStatus(user: AuthUser | null): UseAssessmentStatusR
           phase: 'error',
           assessmentCompleted: result.assessmentCompleted,
           chatbotOnboardingCompleted: result.chatbotOnboardingCompleted,
+          rankingOnboardingCompleted: result.rankingOnboardingCompleted,
           assessmentRecord: result.assessmentRecord,
           error: result.error
         });
@@ -126,9 +143,14 @@ export function useAssessmentStatus(user: AuthUser | null): UseAssessmentStatusR
 
       setState({
         forUserKey: currentUserKey,
-        phase: resolvePhase(result.assessmentCompleted, result.chatbotOnboardingCompleted),
+        phase: resolvePhase(
+          result.assessmentCompleted,
+          result.chatbotOnboardingCompleted,
+          result.rankingOnboardingCompleted
+        ),
         assessmentCompleted: result.assessmentCompleted,
         chatbotOnboardingCompleted: result.chatbotOnboardingCompleted,
+        rankingOnboardingCompleted: result.rankingOnboardingCompleted,
         assessmentRecord: result.assessmentRecord,
         error: null
       });
@@ -145,11 +167,13 @@ export function useAssessmentStatus(user: AuthUser | null): UseAssessmentStatusR
     (record: StoredInitialAssessmentRecord) => {
       setState((prev) => {
         const chatbotDone = prev.forUserKey === currentUserKey ? prev.chatbotOnboardingCompleted : false;
+        const rankingDone = prev.forUserKey === currentUserKey ? prev.rankingOnboardingCompleted : false;
         return {
           forUserKey: currentUserKey,
-          phase: chatbotDone ? 'completed' : 'chatbot_onboarding',
+          phase: resolvePhase(true, chatbotDone, rankingDone),
           assessmentCompleted: true,
           chatbotOnboardingCompleted: chatbotDone,
+          rankingOnboardingCompleted: rankingDone,
           assessmentRecord: record,
           error: null
         };
@@ -159,11 +183,27 @@ export function useAssessmentStatus(user: AuthUser | null): UseAssessmentStatusR
   );
 
   const markChatbotOnboardingCompleted = useCallback(() => {
+    setState((prev) => {
+      const rankingDone = prev.forUserKey === currentUserKey ? prev.rankingOnboardingCompleted : false;
+      return {
+        forUserKey: currentUserKey,
+        phase: rankingDone ? 'completed' : 'ranking_summary',
+        assessmentCompleted: true,
+        chatbotOnboardingCompleted: true,
+        rankingOnboardingCompleted: rankingDone,
+        assessmentRecord: prev.assessmentRecord,
+        error: null
+      };
+    });
+  }, [currentUserKey]);
+
+  const markRankingOnboardingCompleted = useCallback(() => {
     setState((prev) => ({
       forUserKey: currentUserKey,
       phase: 'completed',
       assessmentCompleted: true,
       chatbotOnboardingCompleted: true,
+      rankingOnboardingCompleted: true,
       assessmentRecord: prev.assessmentRecord,
       error: null
     }));
@@ -175,11 +215,13 @@ export function useAssessmentStatus(user: AuthUser | null): UseAssessmentStatusR
       phase: 'idle',
       assessmentCompleted: false,
       chatbotOnboardingCompleted: false,
+      rankingOnboardingCompleted: false,
       assessmentRecord: null,
       error: null,
       refreshStatus,
       markCompleted,
-      markChatbotOnboardingCompleted
+      markChatbotOnboardingCompleted,
+      markRankingOnboardingCompleted
     };
   }
 
@@ -189,11 +231,13 @@ export function useAssessmentStatus(user: AuthUser | null): UseAssessmentStatusR
       phase: 'checking',
       assessmentCompleted: false,
       chatbotOnboardingCompleted: false,
+      rankingOnboardingCompleted: false,
       assessmentRecord: null,
       error: null,
       refreshStatus,
       markCompleted,
-      markChatbotOnboardingCompleted
+      markChatbotOnboardingCompleted,
+      markRankingOnboardingCompleted
     };
   }
 
@@ -211,10 +255,12 @@ export function useAssessmentStatus(user: AuthUser | null): UseAssessmentStatusR
     phase: state.phase,
     assessmentCompleted: state.assessmentCompleted,
     chatbotOnboardingCompleted: state.chatbotOnboardingCompleted,
+    rankingOnboardingCompleted: state.rankingOnboardingCompleted,
     assessmentRecord: state.assessmentRecord,
     error: state.error,
     refreshStatus,
     markCompleted,
-    markChatbotOnboardingCompleted
+    markChatbotOnboardingCompleted,
+    markRankingOnboardingCompleted
   };
 }

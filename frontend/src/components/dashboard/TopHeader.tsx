@@ -31,6 +31,8 @@ const SEARCH_ITEMS: { label: string; category: string; tab: SidebarTab; keywords
   { label: 'Dashboard Overview', category: 'Home', tab: 'dashboard', keywords: 'home summary mood wellness' },
   { label: 'Mood Tracking', category: 'Check-In', tab: 'mood', keywords: 'mood feeling emotion score trigger check in' },
   { label: 'MY MIRROR — Journal & Grounding', category: 'Reflection', tab: 'my-mirror', keywords: 'mirror journal write diary reflection self care 5-4-3-2-1 grounding muscle relaxation pmr' },
+  { label: 'Chatbot Analysis', category: 'Insights', tab: 'chatbot-analysis', keywords: 'chatbot analysis roberta message conversation emotions summary' },
+  { label: 'Final Ranking', category: 'Wellness Profile', tab: 'final-ranking', keywords: 'final ranking combined support profile who5 assessment chatbot' },
   { label: 'Meditation & Breathing', category: 'Calm', tab: 'meditation', keywords: 'meditation breathing 4-7-8 box breath timer breather calm' },
   { label: 'My Activity', category: 'Tasks', tab: 'activities', keywords: 'activity personalized mental tasks' },
   { label: 'Therapy Contact — Therapists & Helplines', category: 'Support', tab: 'therapy-contact', keywords: 'therapy therapist doctor appointment book helpline crisis emergency hotline guide resource' },

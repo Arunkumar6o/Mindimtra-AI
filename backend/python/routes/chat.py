@@ -1,79 +1,230 @@
-import os
-import requests
-from flask import Blueprint, request, jsonify
-from utils.pii_sanitizer import sanitize_pii
+from flask import Blueprint, g, jsonify, request
 
-chat_bp = Blueprint('chat', __name__)
+from middleware.auth import require_auth
+from services.chatbot_analysis import (
+    analyze_complete_conversation,
+    analyze_individual_message,
+    generate_companion_reply,
+    get_chatbot_messages_and_analyses,
+    get_or_create_active_conversation,
+    reset_user_chat_history,
+    save_encrypted_message,
+    schedule_background_message_analysis,
+)
+from services.supabase_client import SupabaseError, rest_select
 
-@chat_bp.route('/respond', methods=['POST'])
+chat_bp = Blueprint("chat", __name__)
+
+
+@chat_bp.route("/history", methods=["GET"])
+@require_auth
+def fetch_chat_history():
+    conversation_id = request.args.get("conversation_id")
+    try:
+        bundle = get_chatbot_messages_and_analyses(
+            user_id=g.auth_user["id"],
+            user_token=g.auth_token,
+            conversation_id=conversation_id,
+        )
+        return jsonify({"success": True, **bundle}), 200
+    except SupabaseError as exc:
+        return jsonify({"success": False, "error": str(exc)}), exc.status_code
+    except Exception as exc:
+        return jsonify({
+            "success": False,
+            "error": f"Could not load conversation history ({type(exc).__name__}).",
+        }), 500
+
+
+@chat_bp.route("/history", methods=["DELETE"])
+@require_auth
+def clear_chat_history():
+    try:
+        reset_user_chat_history(g.auth_user["id"], g.auth_token)
+        return jsonify({"success": True, "message": "Conversation history cleared."}), 200
+    except SupabaseError as exc:
+        return jsonify({"success": False, "error": str(exc)}), exc.status_code
+    except Exception as exc:
+        return jsonify({
+            "success": False,
+            "error": f"Failed to clear conversation history ({type(exc).__name__}).",
+        }), 500
+
+
+@chat_bp.route("/respond", methods=["POST"])
+@require_auth
 def chat_respond():
-    data = request.get_json() or {}
-    user_msg = data.get('message', '')
-    sanitized_res = sanitize_pii(user_msg)
-    sanitized_text = sanitized_res["sanitized"]
+    """
+    Save encrypted user message, return empathetic Gemini reply immediately, and
+    run Level A shared RoBERTa emotion analysis asynchronously in the background
+    so the companion reply is never delayed or blocked.
+    """
+    data = request.get_json(silent=True) or {}
+    user_msg = str(data.get("message", "") or "").strip()
+    style = str(data.get("style", "empathetic") or "empathetic")
+    conv_id = data.get("conversation_id")
 
-    gemini_api_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("VITE_GEMINI_API_KEY", "")
-    reply_text = ""
-    suggested_actions = [
-        "Log this session in Mood Tracker",
-        "Try a 2-minute Guided Breathing session",
-        "Read Resilience Affirmation"
-    ]
+    if not user_msg:
+        return jsonify({"success": False, "error": "Message cannot be empty."}), 400
 
-    if gemini_api_key:
-        try:
-            prompt = (
-                f"You are MindMitra, a compassionate and supportive emotional well-being AI companion.\n"
-                f"A user shares: \"{sanitized_text}\".\n"
-                f"Respond with genuine empathy, warmth, and non-judgmental support in 2-3 concise paragraphs.\n"
-                f"Do NOT clinically diagnose mental illnesses or make medical claims. Offer a gentle grounding reflection."
-            )
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key={gemini_api_key}"
-            resp = requests.post(
-                url,
-                json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0.6}},
-                timeout=10
-            )
-            if resp.status_code == 200:
-                result = resp.json()
-                candidate = (
-                    result.get("candidates", [{}])[0]
-                    .get("content", {})
-                    .get("parts", [{}])[0]
-                    .get("text", "")
-                )
-                if candidate:
-                    reply_text = candidate.strip()
-        except Exception as e:
-            print(f"[Gemini Python] API error, falling back: {e}")
+    user_id = g.auth_user["id"]
+    token = g.auth_token
 
-    # Empathetic Fallback
-    if not reply_text:
-        lower = user_msg.lower()
-        if any(w in lower for w in ['anxious', 'overwhelm', 'deadline']):
-            reply_text = (
-                "Thank you for sharing that with me. It is completely natural to feel overwhelmed when deadlines and demands pile up. "
-                "Taking a deep, gentle breath right now can give your mind the pause it deserves. What is one small task you can set aside for today to give yourself some breathing room?"
-            )
-            suggested_actions = ["Start 4-7-8 Breathing", "Break workload into small steps", "Take a 5-minute breather"]
-        elif any(w in lower for w in ['sad', 'alone', 'down']):
-            reply_text = (
-                "I hear you, and your feelings are completely valid. Experiencing heavy days can feel draining, but you don't have to carry all of it alone. "
-                "I am right here with you. What would feel most comforting to you in this exact moment?"
-            )
-            suggested_actions = ["Listen to soothing music", "Drink a glass of warm water", "Rest and pause"]
-        else:
-            reply_text = (
-                "Thank you for opening up to me. Hearing your thoughts helps us find steady ground together. "
-                "When feelings swirl, grounding yourself in the present moment is deeply restorative. How does your body feel right now as we talk?"
+    try:
+        conversation_id = conv_id or get_or_create_active_conversation(user_id, token)
+
+        # 1. Save AES-256-GCM encrypted & PII-scrubbed user message
+        saved_user = save_encrypted_message(
+            user_id=user_id,
+            user_token=token,
+            conversation_id=conversation_id,
+            role="user",
+            source="gemini_companion",
+            raw_content=user_msg,
+        )
+        user_message_id = saved_user["message_row"].get("id")
+
+        # 2. Schedule non-blocking background RoBERTa Level A analysis
+        if user_message_id:
+            schedule_background_message_analysis(
+                user_id=user_id,
+                user_token=token,
+                message_id=user_message_id,
+                conversation_id=conversation_id,
+                raw_text=user_msg,
             )
 
-    return jsonify({
-        "success": True,
-        "response": reply_text,
-        "suggested_actions": suggested_actions,
-        "scrubbed_input": sanitized_text,
-        "pii_protected": sanitized_res["was_sanitized"],
-        "pii_entities_detected": sanitized_res["entities"]
-    }), 200
+        # 3. Generate empathetic Gemini companion reply immediately
+        reply = generate_companion_reply(
+            sanitized_user_message=saved_user["scrubbed_text"],
+            style=style,
+        )
 
+        # 4. Save AES-256-GCM encrypted assistant message
+        saved_bot = save_encrypted_message(
+            user_id=user_id,
+            user_token=token,
+            conversation_id=conversation_id,
+            role="assistant",
+            source="gemini_companion",
+            raw_content=reply["response"],
+            metadata={"suggested_actions": reply["suggested_actions"]},
+        )
+
+        return jsonify({
+            "success": True,
+            "conversation_id": conversation_id,
+            "user_message_id": user_message_id,
+            "assistant_message_id": saved_bot["message_row"].get("id"),
+            "response": reply["response"],
+            "suggested_actions": reply["suggested_actions"],
+            "scrubbed_input": saved_user["scrubbed_text"],
+            "pii_protected": saved_user["pii_protected"],
+            "pii_entities_detected": saved_user["pii_entities"],
+            "emotion_analysis_queued": bool(user_message_id),
+        }), 200
+    except SupabaseError as exc:
+        return jsonify({"success": False, "error": str(exc)}), exc.status_code
+    except Exception as exc:
+        return jsonify({
+            "success": False,
+            "error": f"Chat processing error ({type(exc).__name__}).",
+        }), 500
+
+
+@chat_bp.route("/analyze-message", methods=["POST"])
+@require_auth
+def analyze_single_message():
+    """
+    Synchronously save (when text supplied) and/or run Level A shared RoBERTa
+    analysis on an individual message (e.g. direct check-in or explicit re-analysis).
+    """
+    data = request.get_json(silent=True) or {}
+    message_id = data.get("message_id")
+    raw_text = str(data.get("text", "") or "").strip()
+    source = str(data.get("source", "gemini_companion") or "gemini_companion")
+    if source not in ("emotion_classifier", "gemini_companion", "reflection_checkin"):
+        source = "emotion_classifier"
+
+    user_id = g.auth_user["id"]
+    token = g.auth_token
+
+    try:
+        conversation_id = data.get("conversation_id") or get_or_create_active_conversation(user_id, token)
+
+        if message_id and not raw_text:
+            rows = rest_select(
+                "messages",
+                token,
+                filters={"id": f"eq.{message_id}", "user_id": f"eq.{user_id}"},
+                limit=1,
+            )
+            if not rows:
+                return jsonify({"success": False, "error": "Message not found."}), 404
+            from services.chatbot_analysis import _extract_plaintext_from_message
+            raw_text = _extract_plaintext_from_message(rows[0])
+            conversation_id = rows[0].get("conversation_id") or conversation_id
+
+        if not raw_text:
+            return jsonify({"success": False, "error": "Non-empty message text is required."}), 400
+
+        if not message_id:
+            saved = save_encrypted_message(
+                user_id=user_id,
+                user_token=token,
+                conversation_id=conversation_id,
+                role="user",
+                source=source,
+                raw_content=raw_text,
+            )
+            message_id = saved["message_row"].get("id")
+
+        analysis = analyze_individual_message(
+            user_id=user_id,
+            user_token=token,
+            message_id=message_id,
+            conversation_id=conversation_id,
+            raw_text=raw_text,
+        )
+        return jsonify({
+            "success": True,
+            "conversation_id": conversation_id,
+            "message_id": message_id,
+            "analysis": analysis,
+        }), 200
+    except SupabaseError as exc:
+        return jsonify({"success": False, "error": str(exc)}), exc.status_code
+    except RuntimeError as exc:
+        return jsonify({"success": False, "error": f"Model unavailable: {exc}"}), 503
+    except Exception as exc:
+        return jsonify({
+            "success": False,
+            "error": f"Failed to analyze message ({type(exc).__name__}).",
+        }), 500
+
+
+@chat_bp.route("/analyze-conversation", methods=["POST"])
+@require_auth
+def analyze_conversation():
+    """Run holistic Level B complete conversation RoBERTa analysis for the user."""
+    data = request.get_json(silent=True) or {}
+    conversation_id = data.get("conversation_id")
+    use_gemini = bool(data.get("use_gemini_summary", True))
+
+    try:
+        res = analyze_complete_conversation(
+            user_id=g.auth_user["id"],
+            user_token=g.auth_token,
+            conversation_id=conversation_id,
+            use_gemini_summary=use_gemini,
+        )
+        return jsonify(res), 200
+    except SupabaseError as exc:
+        return jsonify({"success": False, "error": str(exc)}), exc.status_code
+    except RuntimeError as exc:
+        return jsonify({"success": False, "error": f"Model unavailable: {exc}"}), 503
+    except Exception as exc:
+        return jsonify({
+            "success": False,
+            "error": f"Failed to analyze conversation ({type(exc).__name__}).",
+        }), 500
