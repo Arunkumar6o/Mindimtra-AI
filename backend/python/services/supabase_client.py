@@ -34,14 +34,17 @@ def verify_user_jwt(token: str) -> Dict[str, Any]:
 
     api_key = settings.SUPABASE_ANON_KEY or settings.SUPABASE_SERVICE_ROLE_KEY
     url = f"{settings.SUPABASE_URL}/auth/v1/user"
-    resp = requests.get(
-        url,
-        headers={
-            "apikey": api_key,
-            "Authorization": f"Bearer {token}",
-        },
-        timeout=10,
-    )
+    try:
+        resp = requests.get(
+            url,
+            headers={
+                "apikey": api_key,
+                "Authorization": f"Bearer {token}",
+            },
+            timeout=10,
+        )
+    except requests.RequestException as exc:
+        raise SupabaseError("Unable to reach Supabase authentication service.", status_code=503) from exc
 
     if resp.status_code != 200:
         raise SupabaseError("Invalid or expired session token.", status_code=401)

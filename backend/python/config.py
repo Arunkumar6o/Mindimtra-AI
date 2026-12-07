@@ -1,11 +1,12 @@
 import os
 from dotenv import load_dotenv
 
-_BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-_ROOT_DIR = os.path.dirname(_BASE_DIR)
+_PYTHON_DIR = os.path.dirname(os.path.abspath(__file__))
+_BACKEND_DIR = os.path.dirname(_PYTHON_DIR)
+_ROOT_DIR = os.path.dirname(_BACKEND_DIR)
 
 # Load environment variables from backend/.env, root .env, and frontend/.env (non-overriding)
-load_dotenv(os.path.join(_BASE_DIR, ".env"), override=False)
+load_dotenv(os.path.join(_BACKEND_DIR, ".env"), override=False)
 load_dotenv(os.path.join(_ROOT_DIR, ".env"), override=False)
 load_dotenv(os.path.join(_ROOT_DIR, "frontend", ".env"), override=False)
 
