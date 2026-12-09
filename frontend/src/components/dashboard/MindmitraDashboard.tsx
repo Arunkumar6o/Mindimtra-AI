@@ -13,6 +13,7 @@ import { RecommendedResources } from './RecommendedResources';
 import { RecentActivityTimeline } from './RecentActivityTimeline';
 import { AIModulesSection } from '../AIModulesSection';
 import { FinalRankingSummaryCard } from './FinalRankingSummaryCard';
+import { WearableMetricsRow } from './WearableMetricsRow';
 import { LanguageDrawer } from './LanguageDrawer';
 import { CheckCircle2, X, ArrowLeft, LayoutDashboard } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
@@ -43,7 +44,6 @@ const TAB_LABELS: Record<SidebarTab, string> = {
   dashboard: 'Dashboard',
   mood: 'Mood Tracking',
   'my-mirror': 'MY MIRROR',
-  'chatbot-analysis': 'Chatbot Analysis',
   'final-ranking': 'Final Ranking',
   meditation: 'Meditation & Breathing',
   activities: 'My Activity',
@@ -193,7 +193,6 @@ export const MindmitraDashboard: React.FC<MindmitraDashboardProps> = ({
               {/* Concise Latest Final Ranking Summary (Live Backend & DB Data) */}
               <FinalRankingSummaryCard
                 onOpenFinalRanking={() => navigateToTab('final-ranking')}
-                onOpenChatbotAnalysis={() => navigateToTab('chatbot-analysis')}
               />
 
               {/* Row 2: Quick Actions 4-Card Strip */}
@@ -203,6 +202,9 @@ export const MindmitraDashboard: React.FC<MindmitraDashboardProps> = ({
                 onCheckMood={() => navigateToTab('mood')}
                 onTalkCommunity={() => navigateToTab('community')}
               />
+
+              {/* Heart Rate & Steps Walked Cards */}
+              <WearableMetricsRow />
 
               {/* Row 3: Main Mid Section */}
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
@@ -275,24 +277,28 @@ export const MindmitraDashboard: React.FC<MindmitraDashboardProps> = ({
               <div className="pt-2">
                 <AIModulesSection
                   user={user}
-                  onOpenChatbotAnalysis={() => navigateToTab('chatbot-analysis')}
                   onOpenFinalRanking={() => navigateToTab('final-ranking')}
                 />
               </div>
             </>
-          ) : activeSidebarTab === 'chatbot-analysis' || activeSidebarTab === 'final-ranking' ? (
+          ) : activeSidebarTab === 'final-ranking' ? (
             <EmotionalAnalysisHub
-              key={activeSidebarTab}
               user={user}
-              initialTab={activeSidebarTab}
-              onTabChange={(nextTab) => setActiveSidebarTab(nextTab)}
             />
           ) : activeSidebarTab === 'meditation' ? (
             <MeditationSection user={user} onNavigateHome={() => navigateToTab('dashboard')} />
           ) : activeSidebarTab === 'activities' ? (
             <WellnessActivitiesSection user={user} onNavigateHome={() => navigateToTab('dashboard')} />
           ) : activeSidebarTab === 'mood' ? (
-            <MoodTrackingSection user={user} />
+            <MoodTrackingSection
+              user={user}
+              onOpenFinalRanking={() => navigateToTab('final-ranking')}
+              onOpenMeditation={() => navigateToTab('meditation')}
+              onOpenMyMirror={(focus) => openMyMirror(focus)}
+              onOpenTherapyContact={(focus) => openTherapyContact(focus)}
+              onOpenGoals={() => navigateToTab('goals')}
+              onOpenCommunity={() => navigateToTab('community')}
+            />
           ) : activeSidebarTab === 'my-mirror' ? (
             <MyMirrorSection key={mirrorFocus} user={user} initialTab={mirrorFocus} />
           ) : activeSidebarTab === 'goals' ? (

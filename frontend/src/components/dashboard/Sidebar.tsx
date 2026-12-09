@@ -13,7 +13,6 @@ import {
   Sparkles,
   HeartHandshake,
   X,
-  BarChart3,
   Award
 } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
@@ -22,7 +21,6 @@ export type SidebarTab =
   | 'dashboard'
   | 'mood'
   | 'my-mirror'
-  | 'chatbot-analysis'
   | 'final-ranking'
   | 'meditation'
   | 'activities'
@@ -51,7 +49,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { id: 'dashboard', label: t('dashboard', 'Dashboard'), icon: LayoutDashboard },
     { id: 'mood', label: t('mood', 'Mood Tracking'), icon: Smile },
     { id: 'my-mirror', label: t('my_mirror', 'MY MIRROR'), icon: Heart },
-    { id: 'chatbot-analysis', label: t('chatbot_analysis', 'Chatbot Analysis'), icon: BarChart3 },
     { id: 'final-ranking', label: t('final_ranking', 'Final Ranking'), icon: Award },
     { id: 'meditation', label: t('meditation', 'Meditation & Breathing'), icon: Wind },
     { id: 'activities', label: t('activities', 'My Activity'), icon: Sparkles },

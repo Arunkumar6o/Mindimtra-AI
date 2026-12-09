@@ -9,7 +9,6 @@ import {
   CheckCircle2,
   AlertTriangle,
   ArrowRight,
-  BarChart3,
   Award,
   ShieldCheck
 } from 'lucide-react';
@@ -23,7 +22,6 @@ import { getStoredUserMessages, resolveUserId } from '../services/unifiedAnalysi
 
 interface AIModulesSectionProps {
   user?: { id?: string; email?: string; name?: string } | null;
-  onOpenChatbotAnalysis?: () => void;
   onOpenFinalRanking?: () => void;
 }
 
@@ -35,7 +33,6 @@ const SAMPLE_PROMPTS = [
 
 export const AIModulesSection: React.FC<AIModulesSectionProps> = ({
   user,
-  onOpenChatbotAnalysis,
   onOpenFinalRanking
 }) => {
   const userId = resolveUserId(user);
@@ -183,21 +180,11 @@ export const AIModulesSection: React.FC<AIModulesSectionProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {onOpenChatbotAnalysis && (
-            <button
-              type="button"
-              onClick={onOpenChatbotAnalysis}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#f4f7f5] hover:bg-[#E8F5E9] border border-[#e5ebe6] text-xs font-bold text-[#1B4332] cursor-pointer transition-colors"
-            >
-              <BarChart3 className="w-3.5 h-3.5 text-[#2D6A4F]" />
-              <span>Chatbot Analysis</span>
-            </button>
-          )}
           {onOpenFinalRanking && (
             <button
               type="button"
               onClick={onOpenFinalRanking}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#2D6A4F] hover:bg-[#1B4332] text-white text-xs font-bold cursor-pointer transition-colors"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#2D6A4F] hover:bg-[#1B4332] text-white text-xs font-bold cursor-pointer btn-press transition-colors"
             >
               <Award className="w-3.5 h-3.5" />
               <span>Final Ranking</span>

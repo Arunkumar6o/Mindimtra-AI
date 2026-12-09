@@ -8,8 +8,7 @@ import {
   Minus,
   AlertCircle,
   Loader2,
-  Sparkles,
-  BarChart3
+  Sparkles
 } from 'lucide-react';
 import {
   getLatestFinalRankingViaBackend,
@@ -18,7 +17,6 @@ import {
 
 interface FinalRankingSummaryCardProps {
   onOpenFinalRanking: () => void;
-  onOpenChatbotAnalysis: () => void;
 }
 
 function getCategoryStyles(category: FinalRankingRecord['support_category']) {
@@ -51,8 +49,7 @@ function getCategoryStyles(category: FinalRankingRecord['support_category']) {
 }
 
 export const FinalRankingSummaryCard: React.FC<FinalRankingSummaryCardProps> = ({
-  onOpenFinalRanking,
-  onOpenChatbotAnalysis
+  onOpenFinalRanking
 }) => {
   const [ranking, setRanking] = useState<FinalRankingRecord | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -111,15 +108,6 @@ export const FinalRankingSummaryCard: React.FC<FinalRankingSummaryCardProps> = (
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={onOpenChatbotAnalysis}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#f4f7f5] hover:bg-[#E8F5E9] border border-[#e5ebe6] text-xs font-semibold text-[#1B4332] transition-colors cursor-pointer"
-          >
-            <BarChart3 className="w-3.5 h-3.5 text-[#2D6A4F]" />
-            <span>Chatbot Analysis</span>
-          </button>
-
           <button
             type="button"
             onClick={onOpenFinalRanking}
