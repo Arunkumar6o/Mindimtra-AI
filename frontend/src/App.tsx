@@ -113,7 +113,7 @@ function AppContent() {
       if (!mounted) return;
       if (event === 'SIGNED_OUT') {
         setUser(null);
-      } else if (event === 'SIGNED_IN' && session?.user) {
+      } else if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') && session?.user) {
         const sbUser = session.user;
         const signedInUser: AuthUser = {
           id: sbUser.id,

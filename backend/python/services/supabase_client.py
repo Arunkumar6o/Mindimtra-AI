@@ -101,7 +101,10 @@ def rest_select(
         params["limit"] = str(limit)
 
     url = f"{settings.SUPABASE_URL}/rest/v1/{table}"
-    resp = requests.get(url, headers=_rest_headers(user_token), params=params, timeout=15)
+    try:
+        resp = requests.get(url, headers=_rest_headers(user_token), params=params, timeout=15)
+    except requests.RequestException as exc:
+        raise SupabaseError("Unable to reach Supabase service.", status_code=503) from exc
 
     if resp.status_code >= 400:
         payload = _safe_json(resp)
@@ -111,7 +114,7 @@ def rest_select(
             code=payload.get("code"),
         )
 
-    data = resp.json()
+    data = _safe_json_any(resp)
     return data if isinstance(data, list) else []
 
 
@@ -131,13 +134,16 @@ def rest_insert(
         params["on_conflict"] = upsert_conflict
 
     url = f"{settings.SUPABASE_URL}/rest/v1/{table}"
-    resp = requests.post(
-        url,
-        headers=_rest_headers(user_token, prefer=prefer),
-        params=params,
-        json=rows,
-        timeout=15,
-    )
+    try:
+        resp = requests.post(
+            url,
+            headers=_rest_headers(user_token, prefer=prefer),
+            params=params,
+            json=rows,
+            timeout=15,
+        )
+    except requests.RequestException as exc:
+        raise SupabaseError("Unable to reach Supabase service.", status_code=503) from exc
 
     if resp.status_code >= 400:
         payload = _safe_json(resp)
@@ -147,8 +153,8 @@ def rest_insert(
             code=payload.get("code"),
         )
 
-    data = resp.json()
-    return data if isinstance(data, list) else ([data] if isinstance(data, dict) else [])
+    data = _safe_json_any(resp)
+    return data if isinstance(data, list) else ([data] if isinstance(data, dict) and data else [])
 
 
 def rest_patch(
@@ -161,13 +167,16 @@ def rest_patch(
         raise SupabaseError("Supabase configuration missing.", status_code=503)
 
     url = f"{settings.SUPABASE_URL}/rest/v1/{table}"
-    resp = requests.patch(
-        url,
-        headers=_rest_headers(user_token, prefer="return=representation"),
-        params=filters,
-        json=values,
-        timeout=15,
-    )
+    try:
+        resp = requests.patch(
+            url,
+            headers=_rest_headers(user_token, prefer="return=representation"),
+            params=filters,
+            json=values,
+            timeout=15,
+        )
+    except requests.RequestException as exc:
+        raise SupabaseError("Unable to reach Supabase service.", status_code=503) from exc
 
     if resp.status_code >= 400:
         payload = _safe_json(resp)
@@ -177,7 +186,7 @@ def rest_patch(
             code=payload.get("code"),
         )
 
-    data = resp.json()
+    data = _safe_json_any(resp)
     return data if isinstance(data, list) else []
 
 
@@ -186,12 +195,16 @@ def rest_delete(table: str, user_token: str, filters: Dict[str, str]) -> Tuple[b
         raise SupabaseError("Supabase configuration missing.", status_code=503)
 
     url = f"{settings.SUPABASE_URL}/rest/v1/{table}"
-    resp = requests.delete(
-        url,
-        headers=_rest_headers(user_token),
-        params=filters,
-        timeout=15,
-    )
+    try:
+        resp = requests.delete(
+            url,
+            headers=_rest_headers(user_token),
+            params=filters,
+            timeout=15,
+        )
+    except requests.RequestException as exc:
+        raise SupabaseError("Unable to reach Supabase service.", status_code=503) from exc
+
     if resp.status_code >= 400:
         payload = _safe_json(resp)
         raise SupabaseError(
@@ -208,3 +221,12 @@ def _safe_json(resp: requests.Response) -> Dict[str, Any]:
         return parsed if isinstance(parsed, dict) else {}
     except Exception:
         return {}
+
+
+def _safe_json_any(resp: requests.Response) -> Any:
+    if not resp.content:
+        return None
+    try:
+        return resp.json()
+    except Exception:
+        return None

@@ -16,23 +16,25 @@ export const OneMinuteBreatherCard: React.FC<OneMinuteBreatherCardProps> = ({ on
 
   // Breathing timer & phase controller
   useEffect(() => {
-    let interval: any = null;
-    if (isActive && secondsLeft > 0) {
-      interval = setInterval(() => {
-        setSecondsLeft((prev) => prev - 1);
-        
-        // Cycle phase every 4 seconds
-        const sec = 60 - secondsLeft;
+    if (!isActive) return;
+
+    const interval = setInterval(() => {
+      setSecondsLeft((prev) => {
+        if (prev <= 1) {
+          setIsActive(false);
+          return 0;
+        }
+        const next = prev - 1;
+        const sec = 60 - next;
         if (sec % 12 < 4) setBreathPhase('Inhale');
         else if (sec % 12 < 8) setBreathPhase('Hold');
         else setBreathPhase('Exhale');
-      }, 1000);
-    } else if (secondsLeft === 0) {
-      setIsActive(false);
-      clearInterval(interval);
-    }
+        return next;
+      });
+    }, 1000);
+
     return () => clearInterval(interval);
-  }, [isActive, secondsLeft]);
+  }, [isActive]);
 
   const handleStartBreather = () => {
     setShowBreatherModal(true);

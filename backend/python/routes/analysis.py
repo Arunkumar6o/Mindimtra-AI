@@ -109,7 +109,10 @@ def fetch_latest_final_ranking():
 @analysis_bp.route("/final-ranking/history", methods=["GET"])
 @require_auth
 def fetch_final_ranking_history():
-    limit = min(50, max(1, int(request.args.get("limit", "15"))))
+    try:
+        limit = min(50, max(1, int(request.args.get("limit", "15"))))
+    except (TypeError, ValueError):
+        limit = 15
     try:
         res = get_latest_and_history_rankings(g.auth_user["id"], g.auth_token, limit=limit)
         return jsonify(res), 200
