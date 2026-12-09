@@ -746,7 +746,7 @@ export const TherapyContactSection: React.FC<TherapyContactSectionProps> = ({
               <div>
                 <h3 className="text-base font-bold text-[#1B4332]">Book a Care Session</h3>
                 <p className="text-[11px] text-[#557B69]">
-                  Saved securely to your Supabase Sanctuary calendar
+                  Saved securely to your MindMitra calendar
                 </p>
               </div>
               <button

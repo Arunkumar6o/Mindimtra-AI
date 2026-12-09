@@ -96,7 +96,7 @@ export const FinalRankingSummaryCard: React.FC<FinalRankingSummaryCardProps> = (
   const progress = ranking?.combined_profile?.progress_since_previous;
 
   return (
-    <div className="bg-white rounded-3xl p-6 border border-[#e5ebe6] shadow-xs space-y-4">
+    <div className="bg-white rounded-3xl p-6 border border-[#e5ebe6] shadow-xs card-interactive space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
         <div className="flex items-center gap-2.5">
           <div className="w-10 h-10 rounded-2xl bg-[#E8F5E9] border border-[#d8e8dc] text-[#2D6A4F] flex items-center justify-center shrink-0">
@@ -123,7 +123,7 @@ export const FinalRankingSummaryCard: React.FC<FinalRankingSummaryCardProps> = (
           <button
             type="button"
             onClick={onOpenFinalRanking}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#2D6A4F] hover:bg-[#1B4332] text-white text-xs font-bold shadow-xs transition-all cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#2D6A4F] hover:bg-[#1B4332] text-white text-xs font-bold shadow-xs btn-press cursor-pointer"
           >
             <span>Open Final Ranking</span>
             <ArrowRight className="w-3.5 h-3.5" />
@@ -140,7 +140,7 @@ export const FinalRankingSummaryCard: React.FC<FinalRankingSummaryCardProps> = (
         <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-start gap-2.5">
           <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
           <div className="space-y-1">
-            <p className="font-bold">Analysis Service Notice</p>
+            <p className="font-bold">Wellness Insights Notice</p>
             <p className="text-amber-800">{errorMsg}</p>
           </div>
         </div>

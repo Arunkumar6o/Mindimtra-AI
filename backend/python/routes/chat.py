@@ -2,15 +2,19 @@ from flask import Blueprint, g, jsonify, request
 
 from middleware.auth import require_auth
 from services.chatbot_analysis import (
+    GeminiServiceError,
     analyze_complete_conversation,
     analyze_individual_message,
     generate_companion_reply,
     get_chatbot_messages_and_analyses,
     get_or_create_active_conversation,
+    load_recent_conversation_context,
+    load_user_assessment_context,
     reset_user_chat_history,
     save_encrypted_message,
     schedule_background_message_analysis,
 )
+from utils.pii_sanitizer import sanitize_pii
 from services.supabase_client import SupabaseError, rest_select
 
 chat_bp = Blueprint("chat", __name__)
@@ -63,6 +67,9 @@ def chat_respond():
     user_msg = str(data.get("message", "") or "").strip()
     style = str(data.get("style", "empathetic") or "empathetic")
     conv_id = data.get("conversation_id")
+    input_mode = str(data.get("input_mode", "text") or "text").strip().lower()
+    if input_mode not in ("text", "voice"):
+        input_mode = "text"
 
     if not user_msg:
         return jsonify({"success": False, "error": "Message cannot be empty."}), 400
@@ -73,7 +80,20 @@ def chat_respond():
     try:
         conversation_id = conv_id or get_or_create_active_conversation(user_id, token)
 
-        # 1. Save AES-256-GCM encrypted & PII-scrubbed user message
+        # Load prior conversation turns & subtle assessment background context
+        recent_context = load_recent_conversation_context(user_id, token, conversation_id, limit=12)
+        assessment_context = load_user_assessment_context(user_id, token)
+        scrubbed_user_input = sanitize_pii(user_msg)["sanitized"]
+
+        # 1. Generate real contextual reply via Gemini FIRST (never save/fake replies on API failure)
+        reply = generate_companion_reply(
+            sanitized_user_message=scrubbed_user_input,
+            style=style,
+            recent_context=recent_context,
+            assessment_context=assessment_context,
+        )
+
+        # 2. Save AES-256-GCM encrypted & PII-scrubbed user message
         saved_user = save_encrypted_message(
             user_id=user_id,
             user_token=token,
@@ -81,10 +101,11 @@ def chat_respond():
             role="user",
             source="gemini_companion",
             raw_content=user_msg,
+            metadata={"input_mode": input_mode},
         )
         user_message_id = saved_user["message_row"].get("id")
 
-        # 2. Schedule non-blocking background RoBERTa Level A analysis
+        # 3. Schedule non-blocking background RoBERTa Level A analysis on user text
         if user_message_id:
             schedule_background_message_analysis(
                 user_id=user_id,
@@ -94,12 +115,6 @@ def chat_respond():
                 raw_text=user_msg,
             )
 
-        # 3. Generate empathetic Gemini companion reply immediately
-        reply = generate_companion_reply(
-            sanitized_user_message=saved_user["scrubbed_text"],
-            style=style,
-        )
-
         # 4. Save AES-256-GCM encrypted assistant message
         saved_bot = save_encrypted_message(
             user_id=user_id,
@@ -108,7 +123,10 @@ def chat_respond():
             role="assistant",
             source="gemini_companion",
             raw_content=reply["response"],
-            metadata={"suggested_actions": reply["suggested_actions"]},
+            metadata={
+                "suggested_actions": reply["suggested_actions"],
+                "model_used": reply.get("model_used"),
+            },
         )
 
         return jsonify({
@@ -122,7 +140,16 @@ def chat_respond():
             "pii_protected": saved_user["pii_protected"],
             "pii_entities_detected": saved_user["pii_entities"],
             "emotion_analysis_queued": bool(user_message_id),
+            "model_used": reply.get("model_used"),
+            "gemini_active": True,
+            "assessment_grounded": bool(assessment_context.get("has_assessment")),
         }), 200
+    except GeminiServiceError as exc:
+        return jsonify({
+            "success": False,
+            "error": str(exc),
+            "error_code": exc.code,
+        }), exc.status_code
     except SupabaseError as exc:
         return jsonify({"success": False, "error": str(exc)}), exc.status_code
     except Exception as exc:

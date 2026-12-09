@@ -111,14 +111,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => handleSelect(item.id as SidebarTab)}
-                className={`w-full flex items-center gap-3.5 px-4 py-2.5 rounded-2xl text-xs font-semibold transition-all duration-200 cursor-pointer ${
+                className={`group w-full flex items-center justify-between gap-3 px-4 py-2.5 rounded-2xl text-xs font-semibold btn-press cursor-pointer ${
                   isActive
-                    ? 'bg-[#E2F0D9] text-[#2D6A4F] shadow-2xs'
-                    : 'text-slate-600 hover:text-[#2D6A4F] hover:bg-[#edf4ee]'
+                    ? 'bg-[#E2F0D9] text-[#2D6A4F] shadow-2xs translate-x-0.5'
+                    : 'text-slate-600 hover:text-[#2D6A4F] hover:bg-[#edf4ee] hover:translate-x-0.5'
                 }`}
               >
-                <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-[#2D6A4F]' : 'text-slate-500'}`} />
-                <span className="truncate">{item.label}</span>
+                <span className="flex items-center gap-3.5 min-w-0">
+                  <Icon
+                    className={`w-4 h-4 shrink-0 transition-transform duration-200 ${
+                      isActive ? 'text-[#2D6A4F] scale-110' : 'text-slate-500 group-hover:scale-105'
+                    }`}
+                  />
+                  <span className="truncate">{item.label}</span>
+                </span>
+                {isActive && <span className="w-1.5 h-4 rounded-full bg-[#2D6A4F] shrink-0" />}
               </button>
             );
           })}
@@ -154,14 +161,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => handleSelect(item.id as SidebarTab)}
-                className={`w-full flex items-center gap-3.5 px-4 py-2.5 rounded-2xl text-xs font-semibold transition-all duration-200 cursor-pointer ${
+                className={`group w-full flex items-center justify-between gap-3 px-4 py-2.5 rounded-2xl text-xs font-semibold btn-press cursor-pointer ${
                   isActive
-                    ? 'bg-[#E2F0D9] text-[#2D6A4F] shadow-2xs'
-                    : 'text-slate-600 hover:text-[#2D6A4F] hover:bg-[#edf4ee]'
+                    ? 'bg-[#E2F0D9] text-[#2D6A4F] shadow-2xs translate-x-0.5'
+                    : 'text-slate-600 hover:text-[#2D6A4F] hover:bg-[#edf4ee] hover:translate-x-0.5'
                 }`}
               >
-                <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-[#2D6A4F]' : 'text-slate-500'}`} />
-                <span className="truncate">{item.label}</span>
+                <span className="flex items-center gap-3.5 min-w-0">
+                  <Icon
+                    className={`w-4 h-4 shrink-0 transition-transform duration-200 ${
+                      isActive ? 'text-[#2D6A4F] scale-110' : 'text-slate-500 group-hover:scale-105'
+                    }`}
+                  />
+                  <span className="truncate">{item.label}</span>
+                </span>
+                {isActive && <span className="w-1.5 h-4 rounded-full bg-[#2D6A4F] shrink-0" />}
               </button>
             );
           })}
@@ -199,7 +213,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             onClick={onCloseMobile}
             className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs"
           />
-          <aside className="relative z-10 w-72 max-w-[82vw] bg-[#f8faf8] border-r border-[#e5ebe6] h-full overflow-y-auto shadow-2xl">
+          <aside className="relative z-10 w-72 max-w-[82vw] bg-[#f8faf8] border-r border-[#e5ebe6] h-full overflow-y-auto shadow-2xl animate-slideInLeft">
             {navContent(true)}
           </aside>
         </div>

@@ -327,7 +327,7 @@ export const PostChatbotRankingPage: React.FC<PostChatbotRankingPageProps> = ({
                 {matchedQuotes.map((item, idx) => (
                   <div
                     key={idx}
-                    className="bg-white border border-[#e5ebe6] rounded-2xl p-5 shadow-xs flex flex-col justify-between space-y-3"
+                    className="bg-white border border-[#e5ebe6] rounded-2xl p-5 shadow-xs card-interactive flex flex-col justify-between space-y-3"
                   >
                     <div className="space-y-2">
                       <Quote className="w-4 h-4 text-[#2D6A4F]/50" />
@@ -349,7 +349,7 @@ export const PostChatbotRankingPage: React.FC<PostChatbotRankingPageProps> = ({
             type="button"
             disabled={isLoading || isContinuing}
             onClick={() => void handleNextToDashboard()}
-            className="inline-flex items-center gap-2 px-8 py-3.5 rounded-2xl bg-[#2D6A4F] hover:bg-[#1B4332] text-white font-bold text-sm shadow-md shadow-[#2D6A4F]/20 transition-all cursor-pointer disabled:opacity-50"
+            className="inline-flex items-center gap-2 px-8 py-3.5 rounded-2xl bg-[#2D6A4F] hover:bg-[#1B4332] text-white font-bold text-sm shadow-md shadow-[#2D6A4F]/20 btn-press cursor-pointer disabled:opacity-50"
           >
             {isContinuing ? (
               <>

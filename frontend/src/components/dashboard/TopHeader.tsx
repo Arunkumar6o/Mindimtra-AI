@@ -31,7 +31,7 @@ const SEARCH_ITEMS: { label: string; category: string; tab: SidebarTab; keywords
   { label: 'Dashboard Overview', category: 'Home', tab: 'dashboard', keywords: 'home summary mood wellness' },
   { label: 'Mood Tracking', category: 'Check-In', tab: 'mood', keywords: 'mood feeling emotion score trigger check in' },
   { label: 'MY MIRROR — Journal & Grounding', category: 'Reflection', tab: 'my-mirror', keywords: 'mirror journal write diary reflection self care 5-4-3-2-1 grounding muscle relaxation pmr' },
-  { label: 'Chatbot Analysis', category: 'Insights', tab: 'chatbot-analysis', keywords: 'chatbot analysis roberta message conversation emotions summary' },
+  { label: 'Chatbot Analysis', category: 'Insights', tab: 'chatbot-analysis', keywords: 'chatbot analysis message conversation emotions summary' },
   { label: 'Final Ranking', category: 'Wellness Profile', tab: 'final-ranking', keywords: 'final ranking combined support profile who5 assessment chatbot' },
   { label: 'Meditation & Breathing', category: 'Calm', tab: 'meditation', keywords: 'meditation breathing 4-7-8 box breath timer breather calm' },
   { label: 'My Activity', category: 'Tasks', tab: 'activities', keywords: 'activity personalized mental tasks' },
@@ -206,7 +206,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           </button>
 
           {showNotifications && (
-            <div className="absolute right-0 mt-2 w-72 bg-white border border-[#e5ebe6] rounded-2xl shadow-xl py-2 z-50 animate-fadeIn">
+            <div className="absolute right-0 mt-2 w-72 bg-white border border-[#e5ebe6] rounded-2xl shadow-xl py-2 z-50 animate-scaleIn origin-top-right">
               <div className="px-4 py-2 border-b border-slate-100 flex items-center justify-between">
                 <span className="text-xs font-bold text-[#1B4332]">Wellness Reminders</span>
                 <span className="text-[10px] font-semibold text-[#2D6A4F] bg-[#E8F5E9] px-2 py-0.5 rounded-full">
@@ -288,7 +288,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
 
           {/* Profile Dropdown Popup */}
           {showProfileMenu && (
-            <div className="absolute right-0 mt-2 w-56 bg-white border border-[#e5ebe6] rounded-2xl shadow-xl py-2 z-50 animate-fadeIn">
+            <div className="absolute right-0 mt-2 w-56 bg-white border border-[#e5ebe6] rounded-2xl shadow-xl py-2 z-50 animate-scaleIn origin-top-right">
               <div className="px-4 py-2.5 border-b border-slate-100">
                 <p className="text-xs font-bold text-[#1B4332] truncate">{userName}</p>
                 <p className="text-[11px] text-slate-500 truncate">

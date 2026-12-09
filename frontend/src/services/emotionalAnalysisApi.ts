@@ -177,11 +177,12 @@ async function apiFetch<T>(
         throw new Error(json.error || json.message);
       }
       if (response.status >= 500) {
+        console.warn(`[MindMitra] Service HTTP ${response.status} on ${url}`);
         throw new Error(
-          `MindMitra backend service returned HTTP ${response.status}. Ensure the Python backend is running on http://127.0.0.1:5000 (start with "npm run dev" or "npm run dev:backend").`
+          'Your wellness companion service is temporarily unavailable. Please try again in a moment.'
         );
       }
-      throw new Error(`Request failed (HTTP ${response.status})`);
+      throw new Error(`Unable to complete request right now (code ${response.status}).`);
     }
     return (json || {}) as T;
   } catch (err: any) {
@@ -242,7 +243,8 @@ export async function getLatestAssessmentAnalysis() {
 export async function sendChatMessageViaBackend(
   message: string,
   style: string = 'empathetic',
-  conversationId?: string
+  conversationId?: string,
+  inputMode: 'text' | 'voice' = 'text'
 ) {
   return apiFetch<{
     success: boolean;
@@ -255,9 +257,13 @@ export async function sendChatMessageViaBackend(
     pii_protected: boolean;
     pii_entities_detected: string[];
     emotion_analysis_queued: boolean;
+    model_used?: string;
+    gemini_active?: boolean;
+    assessment_grounded?: boolean;
+    fallback_reason?: string | null;
   }>('/api/chat/respond', {
     method: 'POST',
-    body: { message, style, conversation_id: conversationId }
+    body: { message, style, conversation_id: conversationId, input_mode: inputMode }
   });
 }
 

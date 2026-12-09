@@ -15,7 +15,11 @@ import {
   Sprout,
   LogOut,
   RotateCcw,
-  MessageSquareHeart
+  MessageSquareHeart,
+  MessageSquare,
+  Mic,
+  Volume2,
+  VolumeX
 } from 'lucide-react';
 import {
   resolveUserId,
@@ -28,6 +32,10 @@ import { generateFinalRankingViaBackend } from '../../services/emotionalAnalysis
 import { sendCompanionMessage } from '../../services/geminiCompanionService';
 import { getUserPreferences } from '../../services/sanctuaryDbService';
 import { completeChatbotOnboarding } from '../../services/assessmentService';
+import { useLanguage } from '../../context/LanguageContext';
+import { useSpeechSynthesis } from '../../hooks/useSpeechSynthesis';
+import { useVoiceConversation } from '../../hooks/useVoiceConversation';
+import { VoiceChatControls } from './VoiceChatControls';
 import type { AuthUser, StoredInitialAssessmentRecord } from '../../types/assessment';
 
 interface ChatMessage {
@@ -62,29 +70,68 @@ const REGULAR_STARTER_PROMPTS = [
   'How do I deal with racing thoughts at night?'
 ];
 
+function buildAssessmentStarterPrompts(
+  isOnboarding: boolean,
+  assessmentRecord?: StoredInitialAssessmentRecord | null
+): string[] {
+  const physical = assessmentRecord?.customResponses?.physicalWellbeing;
+  const selfAnalysis = assessmentRecord?.customResponses?.selfAnalysis;
+  const prefs = assessmentRecord?.customResponses?.wellnessPreferences;
+
+  const prompts: string[] = [];
+  if (selfAnalysis?.stressFrequency) {
+    prompts.push(`I rated my stress as "${selfAnalysis.stressFrequency}" — help me manage it.`);
+  }
+  if (physical?.sleepQuality) {
+    prompts.push(`My sleep felt "${physical.sleepQuality}" lately — how can I unwind tonight?`);
+  }
+  if (selfAnalysis?.emotionalChallenges?.length) {
+    prompts.push(`I'd like support with ${selfAnalysis.emotionalChallenges[0].toLowerCase()}.`);
+  }
+  if (selfAnalysis?.improvementAreas?.length) {
+    prompts.push(`Let's work on ${selfAnalysis.improvementAreas[0].toLowerCase()} today.`);
+  } else if (prefs?.wellnessGoals?.length) {
+    prompts.push(`Help me take a gentle step toward ${prefs.wellnessGoals[0].toLowerCase()}.`);
+  }
+
+  if (prompts.length >= 3) {
+    return prompts.slice(0, 4);
+  }
+  return isOnboarding ? ONBOARDING_STARTER_PROMPTS : REGULAR_STARTER_PROMPTS;
+}
+
 function buildInitialWelcomeMessage(
   userName: string,
-  isOnboarding: boolean
+  isOnboarding: boolean,
+  assessmentRecord?: StoredInitialAssessmentRecord | null
 ): ChatMessage {
   const firstName = userName ? userName.split(' ')[0] : 'Friend';
+  const physical = assessmentRecord?.customResponses?.physicalWellbeing;
+  const selfAnalysis = assessmentRecord?.customResponses?.selfAnalysis;
+  const challenges = selfAnalysis?.emotionalChallenges || [];
+  const improvements = selfAnalysis?.improvementAreas || [];
+
+  let tailoredQuestion = "How are you feeling right now, or what's weighing on your mind today?";
+  if (selfAnalysis?.stressFrequency && /often|frequent|always|sometimes/i.test(selfAnalysis.stressFrequency)) {
+    tailoredQuestion = `Your check-in noted you experience stress "${selfAnalysis.stressFrequency.toLowerCase()}". What has been the biggest source of tension for you today?`;
+  } else if (physical?.sleepQuality && /poor|restless|fragmented|fair/i.test(physical.sleepQuality)) {
+    tailoredQuestion = `Your assessment mentioned your sleep quality has been "${physical.sleepQuality.toLowerCase()}". How rested did you feel waking up today?`;
+  } else if (challenges.length > 0) {
+    tailoredQuestion = `In your wellness assessment, ${challenges[0].toLowerCase()} came up as a focus area. How has that been feeling for you today?`;
+  } else if (improvements.length > 0) {
+    tailoredQuestion = `Since you want to focus on ${improvements[0].toLowerCase()}, how is your energy and emotional balance right now?`;
+  }
+
+  const starterActions = buildAssessmentStarterPrompts(isOnboarding, assessmentRecord).slice(0, 3);
+
   return {
     id: 'init_welcome',
     sender: 'gemini',
     text: isOnboarding
-      ? `Welcome, ${firstName}! Thank you for completing your initial wellness assessment. Before we open your dashboard, I'd love to check in with you briefly. How are you feeling right now, or what's one thing on your mind today?`
-      : `Hello ${firstName}! I'm MindMitra, your compassionate AI companion for emotional well-being. I'm here to listen, support, and help you reflect in a safe, judgment-free space. How are you feeling today?`,
+      ? `Welcome, ${firstName}! Thank you for completing your wellness assessment. Based on what you shared, I'm here strictly to support your emotional well-being.\n\n${tailoredQuestion}`
+      : `Hello ${firstName}! I'm MindMitra, your wellness companion grounded in your check-in profile.\n\n${tailoredQuestion}`,
     timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-    suggestedActions: isOnboarding
-      ? [
-          'I feel a bit stressed lately',
-          'Help me build a calm daily routine',
-          'I want to focus on better sleep'
-        ]
-      : [
-          'I feel overwhelmed with work',
-          'Help me calm my anxious mind',
-          'I want to practice mindfulness'
-        ]
+    suggestedActions: starterActions
   };
 }
 
@@ -96,6 +143,7 @@ export const AICompanionPage: React.FC<AICompanionPageProps> = ({
   onBackToDashboard,
   onLogout
 }) => {
+  const { currentLanguage } = useLanguage();
   const userId = resolveUserId(user);
   const chatEndRef = useRef<HTMLDivElement>(null);
   const msgCounterRef = useRef<number>(0);
@@ -105,8 +153,11 @@ export const AICompanionPage: React.FC<AICompanionPageProps> = ({
     return `${prefix}_${msgCounterRef.current}`;
   };
 
+  const [chatMode, setChatMode] = useState<'text' | 'voice'>('text');
+  const [conversationId, setConversationId] = useState<string | undefined>(undefined);
+  const conversationIdRef = useRef<string | undefined>(undefined);
   const [messages, setMessages] = useState<ChatMessage[]>(() => [
-    buildInitialWelcomeMessage(user.name, isOnboarding)
+    buildInitialWelcomeMessage(user.name, isOnboarding, assessmentRecord)
   ]);
   const [inputMsg, setInputMsg] = useState<string>('');
   const [isTyping, setIsTyping] = useState<boolean>(false);
@@ -114,12 +165,20 @@ export const AICompanionPage: React.FC<AICompanionPageProps> = ({
   const [hasCompletedInteraction, setHasCompletedInteraction] = useState<boolean>(false);
   const [isCompletingOnboarding, setIsCompletingOnboarding] = useState<boolean>(false);
   const [onboardingError, setOnboardingError] = useState<string | null>(null);
+  const [chatError, setChatError] = useState<string | null>(null);
+  const [failedTextMessage, setFailedTextMessage] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+
+  const tts = useSpeechSynthesis({ language: currentLanguage });
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
     setTimeout(() => setToastMsg(null), 3500);
   };
+
+  useEffect(() => {
+    conversationIdRef.current = conversationId;
+  }, [conversationId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -128,6 +187,12 @@ export const AICompanionPage: React.FC<AICompanionPageProps> = ({
       try {
         const stored = await getStoredUserMessages(userId);
         if (cancelled) return;
+
+        const existingConvId = stored.allMessages.find((m) => m.conversation_id)?.conversation_id;
+        if (existingConvId) {
+          conversationIdRef.current = existingConvId;
+          setConversationId(existingConvId);
+        }
 
         const companionHistory = stored.allMessages.filter((m) => m.source === 'gemini_companion');
 
@@ -148,7 +213,7 @@ export const AICompanionPage: React.FC<AICompanionPageProps> = ({
             setHasCompletedInteraction(true);
           }
         } else {
-          setMessages([buildInitialWelcomeMessage(user.name, isOnboarding)]);
+          setMessages([buildInitialWelcomeMessage(user.name, isOnboarding, assessmentRecord)]);
           setHasCompletedInteraction(false);
         }
 
@@ -165,83 +230,134 @@ export const AICompanionPage: React.FC<AICompanionPageProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [userId, user.name, isOnboarding]);
+  }, [userId, user.name, isOnboarding, assessmentRecord]);
 
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, isTyping]);
+    if (chatMode === 'text') {
+      chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [messages, isTyping, chatMode]);
+
+  const sendTurn = async (text: string, mode: 'text' | 'voice') => {
+    const trimmed = text.trim();
+    if (!trimmed) {
+      throw new Error('Cannot send an empty message.');
+    }
+
+    const userMsgId = nextMsgId('user');
+    const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const userMessage: ChatMessage = {
+      id: userMsgId,
+      sender: 'user',
+      text: trimmed,
+      timestamp: timeStr
+    };
+
+    setMessages((prev) => [...prev, userMessage]);
+    setIsTyping(true);
+    setChatError(null);
+    setFailedTextMessage(null);
+
+    try {
+      const prefs = await getUserPreferences(userId).catch(() => null);
+      const style = prefs?.communication_style || 'empathetic';
+
+      const companionResult = await sendCompanionMessage(trimmed, {
+        style,
+        conversationId: conversationIdRef.current,
+        inputMode: mode
+      });
+
+      const resolvedConvId = companionResult.conversationId || conversationIdRef.current;
+      if (resolvedConvId) {
+        conversationIdRef.current = resolvedConvId;
+        setConversationId(resolvedConvId);
+      }
+
+      const geminiMsg: ChatMessage = {
+        id: companionResult.assistantMessageId || nextMsgId('gemini'),
+        sender: 'gemini',
+        text: companionResult.replyText,
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        suggestedActions: companionResult.suggestedActions,
+        scrubbed: companionResult.isScrubbed
+      };
+
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === userMsgId && companionResult.userMessageId
+            ? { ...m, id: companionResult.userMessageId }
+            : m
+        ).concat(geminiMsg)
+      );
+      setIsTyping(false);
+      setHasCompletedInteraction(true);
+
+      if (!isOnboarding) {
+        try {
+          const updated = await runCompleteConversationAnalysis(resolvedConvId);
+          if (updated) setConvAnalysis(updated);
+        } catch {
+          // Non-fatal background sync
+        }
+      }
+
+      return { replyText: companionResult.replyText };
+    } catch (err: unknown) {
+      // Remove optimistic user message since Gemini/backend did not succeed & let caller retry cleanly
+      setMessages((prev) => prev.filter((m) => m.id !== userMsgId));
+      setIsTyping(false);
+      throw err;
+    }
+  };
+
+  const voiceConv = useVoiceConversation({
+    language: currentLanguage,
+    tts,
+    onSubmitTranscript: async (transcript) => sendTurn(transcript, 'voice')
+  });
+
+  const handleSwitchMode = (nextMode: 'text' | 'voice') => {
+    if (nextMode === chatMode) return;
+    if (nextMode === 'text') {
+      voiceConv.endConversation();
+    } else {
+      tts.stop();
+      setChatError(null);
+      setFailedTextMessage(null);
+    }
+    setChatMode(nextMode);
+  };
 
   const handleSendMessage = async (textToSend?: string) => {
     const text = (textToSend ?? inputMsg).trim();
     if (!text || isTyping) return;
 
     setOnboardingError(null);
-    const timeStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    const userMessage: ChatMessage = {
-      id: nextMsgId('user'),
-      sender: 'user',
-      text,
-      timestamp: timeStr
-    };
-
-    setMessages((prev) => [...prev, userMessage]);
     if (!textToSend) setInputMsg('');
-    setIsTyping(true);
-
-    let botText = '';
-    let suggestedActions = [
-      'Log this session in Mood Tracker',
-      'Try a 2-minute Guided Breathing session',
-      'Read Resilience Affirmation'
-    ];
-    let isScrubbed = false;
 
     try {
-      const prefs = await getUserPreferences(userId).catch(() => null);
-      const style = prefs?.communication_style || 'empathetic';
-
-      const companionResult = await sendCompanionMessage(text, { style });
-      botText = companionResult.replyText;
-      suggestedActions = companionResult.suggestedActions;
-      isScrubbed = companionResult.isScrubbed;
-    } catch {
-      botText =
-        'Thank you for opening up to me. Hearing your thoughts helps us find steady ground together. When feelings swirl, grounding yourself in the present moment is deeply restorative. How does your body feel right now as we talk?';
-    }
-
-    const geminiMsg: ChatMessage = {
-      id: nextMsgId('gemini'),
-      sender: 'gemini',
-      text: botText,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      suggestedActions,
-      scrubbed: isScrubbed
-    };
-
-    setMessages((prev) => [...prev, geminiMsg]);
-    setIsTyping(false);
-
-    // Initial onboarding interaction completed (user sent a reflection & received reply)
-    setHasCompletedInteraction(true);
-
-    if (!isOnboarding) {
-      try {
-        const updated = await runCompleteConversationAnalysis();
-        if (updated) setConvAnalysis(updated);
-      } catch {
-        // Non-fatal sync
-      }
+      await sendTurn(text, 'text');
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error && err.message
+          ? err.message
+          : 'MindMitra could not respond right now. Please try again.';
+      setChatError(msg);
+      setFailedTextMessage(text);
     }
   };
 
   const handleFinishOnboarding = async () => {
     if (!hasCompletedInteraction || isCompletingOnboarding) return;
 
+    voiceConv.endConversation();
+    tts.stop();
     setOnboardingError(null);
     setIsCompletingOnboarding(true);
 
     try {
-      await runCompleteConversationAnalysis().catch(() => null);
+      await runCompleteConversationAnalysis(conversationIdRef.current).catch(() => null);
       await generateFinalRankingViaBackend(true).catch(() => null);
     } catch {
       // Non-fatal pre-computation before transition
@@ -267,14 +383,22 @@ export const AICompanionPage: React.FC<AICompanionPageProps> = ({
         'Reset conversation history? This clears previous messages so your companion chat starts fresh.'
       )
     ) {
+      voiceConv.endConversation();
+      tts.stop();
       await clearUserConversationHistory(userId);
-      setMessages([buildInitialWelcomeMessage(user.name, isOnboarding)]);
+      conversationIdRef.current = undefined;
+      setConversationId(undefined);
+      setChatError(null);
+      setFailedTextMessage(null);
+      setMessages([buildInitialWelcomeMessage(user.name, isOnboarding, assessmentRecord)]);
       setHasCompletedInteraction(false);
       showToast('Conversation history reset.');
     }
   };
 
-  const starterPrompts = isOnboarding ? ONBOARDING_STARTER_PROMPTS : REGULAR_STARTER_PROMPTS;
+  const latestAssistantMsg = [...messages].reverse().find((m) => m.sender === 'gemini') || null;
+
+  const starterPrompts = buildAssessmentStarterPrompts(isOnboarding, assessmentRecord);
 
   return (
     <div className="min-h-screen bg-[#f4f7f5] text-slate-800 font-sans py-5 sm:py-8 px-3 sm:px-6">
@@ -375,19 +499,66 @@ export const AICompanionPage: React.FC<AICompanionPageProps> = ({
         )}
 
         {/* Main Chat Container */}
-        <div className="bg-white border border-[#e5ebe6] rounded-3xl shadow-sm overflow-hidden flex flex-col h-[560px]">
+        <div className="bg-white border border-[#e5ebe6] rounded-3xl shadow-sm overflow-hidden flex flex-col min-h-[560px] lg:h-[620px]">
           {/* Chat Subheader */}
-          <div className="px-5 py-3.5 bg-[#f8faf8] border-b border-[#e5ebe6] flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="px-5 py-3.5 bg-[#f8faf8] border-b border-[#e5ebe6] flex flex-wrap items-center justify-between gap-3 text-xs">
             <div className="flex items-center gap-2 text-[#1B4332] font-bold">
               <span className="w-2.5 h-2.5 rounded-full bg-[#2D6A4F] animate-pulse" />
               <span>MindMitra Empathetic Companion</span>
-              <span className="px-2 py-0.5 text-[10px] font-bold bg-[#E8F5E9] text-[#2D6A4F] border border-[#d8e8dc] rounded-full flex items-center gap-1">
+              <span className="hidden sm:inline-flex px-2 py-0.5 text-[10px] font-bold bg-[#E8F5E9] text-[#2D6A4F] border border-[#d8e8dc] rounded-full items-center gap-1">
                 <Sparkles className="w-3 h-3 text-amber-500" />
                 <span>Compassionate Guide</span>
               </span>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
+              {/* Text Chat / Voice Chat Switch */}
+              <div
+                role="tablist"
+                aria-label="Conversation interaction mode"
+                className="inline-flex items-center p-1 rounded-xl bg-white border border-[#d8e8dc] shadow-2xs"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={chatMode === 'text'}
+                  onClick={() => handleSwitchMode('text')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold btn-press cursor-pointer ${
+                    chatMode === 'text'
+                      ? 'bg-[#2D6A4F] text-white shadow-xs'
+                      : 'text-slate-600 hover:text-[#1B4332] hover:bg-[#f4f7f5]'
+                  }`}
+                >
+                  <MessageSquare className="w-3.5 h-3.5" />
+                  <span>Text Chat</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={chatMode === 'voice'}
+                  onClick={() => handleSwitchMode('voice')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold btn-press cursor-pointer ${
+                    chatMode === 'voice'
+                      ? 'bg-[#2D6A4F] text-white shadow-xs'
+                      : 'text-slate-600 hover:text-[#1B4332] hover:bg-[#f4f7f5]'
+                  }`}
+                >
+                  <Mic className="w-3.5 h-3.5" />
+                  <span>Voice Chat</span>
+                </button>
+              </div>
+
+              {tts.isSpeaking && chatMode === 'text' && (
+                <button
+                  type="button"
+                  onClick={tts.stop}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-[11px] font-bold transition-colors cursor-pointer"
+                >
+                  <VolumeX className="w-3.5 h-3.5" />
+                  <span>Stop Audio</span>
+                </button>
+              )}
+
               {!isOnboarding && (
                 <>
                   {convAnalysis?.dominant_emotions?.[0] && (
@@ -409,134 +580,251 @@ export const AICompanionPage: React.FC<AICompanionPageProps> = ({
                 </>
               )}
               {isOnboarding && (
-                <span className="text-[11px] text-[#557B69] font-medium">
+                <span className="hidden md:inline text-[11px] text-[#557B69] font-medium">
                   Send a message below to complete your check-in
                 </span>
               )}
             </div>
           </div>
 
-          {/* Message Feed */}
-          <div className="flex-1 overflow-y-auto p-5 space-y-4 bg-[#fafcfb]">
-            {messages.map((msg) => (
-              <div
-                key={msg.id}
-                className={`flex gap-3 max-w-2xl ${
-                  msg.sender === 'user' ? 'ml-auto flex-row-reverse' : 'mr-auto'
-                }`}
-              >
-                <div
-                  className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 shadow-xs ${
-                    msg.sender === 'user'
-                      ? 'bg-[#2D6A4F] text-white'
-                      : 'bg-[#1B4332] text-emerald-100'
-                  }`}
-                >
-                  {msg.sender === 'user' ? <User className="w-4 h-4" /> : <Bot className="w-4 h-4" />}
-                </div>
-
-                <div className="space-y-1.5 max-w-lg">
-                  <div
-                    className={`p-3.5 rounded-2xl text-xs sm:text-sm leading-relaxed ${
-                      msg.sender === 'user'
-                        ? 'bg-[#2D6A4F] text-white rounded-tr-none shadow-xs'
-                        : 'bg-white border border-[#e5ebe6] text-slate-800 rounded-tl-none shadow-2xs'
-                    }`}
-                  >
-                    <p className="whitespace-pre-wrap">{msg.text}</p>
-                  </div>
-
-                  {msg.suggestedActions && msg.suggestedActions.length > 0 && (
-                    <div className="flex flex-wrap gap-1 pt-1">
-                      {msg.suggestedActions.map((action, idx) => (
-                        <button
-                          key={idx}
-                          type="button"
-                          onClick={() => void handleSendMessage(action)}
-                          className="px-2.5 py-1 rounded-lg bg-white hover:bg-[#E8F5E9] border border-[#e5ebe6] text-[#2D6A4F] text-[10px] font-semibold transition-colors flex items-center gap-1 cursor-pointer"
-                        >
-                          <Sparkles className="w-3 h-3 text-amber-500" />
-                          <span>{action}</span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-
-                  <div
-                    className={`text-[10px] text-slate-400 flex items-center gap-1.5 ${
-                      msg.sender === 'user' ? 'justify-end' : 'justify-start'
-                    }`}
-                  >
-                    <span>{msg.timestamp}</span>
-                    {msg.sender === 'user' && (
-                      <span className="text-[#2D6A4F] font-semibold">• Saved to Reflections</span>
-                    )}
-                    {msg.scrubbed && (
-                      <span className="text-[#2D6A4F] font-semibold">• Confidential</span>
-                    )}
-                  </div>
-                </div>
-              </div>
-            ))}
-
-            {isTyping && (
-              <div className="flex gap-3 mr-auto">
-                <div className="w-8 h-8 rounded-xl bg-[#1B4332] flex items-center justify-center text-emerald-100 shrink-0">
-                  <Bot className="w-4 h-4" />
-                </div>
-                <div className="p-3.5 rounded-xl bg-white border border-[#e5ebe6] text-slate-600 text-xs flex items-center gap-2">
-                  <RefreshCw className="w-3.5 h-3.5 animate-spin text-[#2D6A4F]" />
-                  <span>MindMitra is reflecting...</span>
-                </div>
-              </div>
-            )}
-
-            <div ref={chatEndRef} />
-          </div>
-
-          {/* Starter Prompts */}
-          <div className="px-4 py-2.5 bg-white border-t border-[#e5ebe6] overflow-x-auto flex items-center gap-2">
-            <span className="text-[10px] text-slate-500 shrink-0 font-medium flex items-center gap-1">
-              <Lightbulb className="w-3 h-3 text-amber-500" />
-              <span>Starters:</span>
-            </span>
-            {starterPrompts.map((prompt, idx) => (
-              <button
-                key={idx}
-                type="button"
-                onClick={() => void handleSendMessage(prompt)}
-                disabled={isTyping}
-                className="px-2.5 py-1 rounded-full bg-[#f4f7f5] hover:bg-[#E8F5E9] border border-[#e5ebe6] text-slate-700 hover:text-[#2D6A4F] text-[10px] font-medium whitespace-nowrap transition-colors cursor-pointer disabled:opacity-50"
-              >
-                {prompt}
-              </button>
-            ))}
-          </div>
-
-          {/* Message Input Form */}
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              void handleSendMessage();
-            }}
-            className="p-3.5 bg-white border-t border-[#e5ebe6] flex items-center gap-2"
-          >
-            <input
-              type="text"
-              value={inputMsg}
-              onChange={(e) => setInputMsg(e.target.value)}
-              placeholder="Share your thoughts and reflections here..."
-              className="flex-1 px-4 py-2.5 rounded-xl bg-[#f8faf8] border border-[#e5ebe6] text-slate-800 text-xs sm:text-sm focus:outline-none focus:border-[#2D6A4F] focus:bg-white transition-all placeholder:text-slate-400"
+          {chatMode === 'voice' ? (
+            <div key="voice-panel" className="flex-1 flex flex-col min-h-0 animate-slideInRight">
+            <VoiceChatControls
+              voiceState={voiceConv.state}
+              isConversationActive={voiceConv.isActive}
+              isSpeechRecognitionSupported={voiceConv.isSpeechRecognitionSupported}
+              isSpeechSynthesisSupported={voiceConv.isSpeechSynthesisSupported}
+              isMuted={voiceConv.isMuted}
+              isSpeaking={tts.isSpeaking}
+              liveTranscript={voiceConv.liveTranscript}
+              lastUserTranscript={voiceConv.lastUserTranscript}
+              onStartConversation={voiceConv.startConversation}
+              onEndConversation={voiceConv.endConversation}
+              onToggleMute={voiceConv.toggleMute}
+              onReplayLastReply={() => {
+                if (latestAssistantMsg) {
+                  tts.speak(latestAssistantMsg.text, latestAssistantMsg.id);
+                }
+              }}
+              onSwitchToText={() => handleSwitchMode('text')}
+              onRetryFailedTurn={voiceConv.retryLastTurn}
+              canRetryFailedTurn={Boolean(voiceConv.lastFailedTranscript)}
+              latestAssistantReply={
+                latestAssistantMsg
+                  ? {
+                      text: latestAssistantMsg.text
+                    }
+                  : null
+              }
+              voices={tts.voices}
+              selectedVoiceURI={tts.selectedVoiceURI}
+              onVoiceChange={tts.setSelectedVoiceURI}
+              speechRate={tts.rate}
+              onSpeechRateChange={tts.setRate}
+              errorMessage={voiceConv.error || tts.error}
+              onDismissError={() => {
+                voiceConv.clearError();
+                tts.clearError();
+              }}
             />
-            <button
-              type="submit"
-              disabled={!inputMsg.trim() || isTyping}
-              className="px-5 py-2.5 rounded-xl bg-[#2D6A4F] hover:bg-[#1B4332] text-white font-bold text-xs sm:text-sm shadow-xs transition-all flex items-center gap-1.5 disabled:opacity-40 cursor-pointer"
-            >
-              <span>Send</span>
-              <Send className="w-3.5 h-3.5" />
-            </button>
-          </form>
+            </div>
+          ) : (
+            <div key="text-panel" className="flex-1 flex flex-col min-h-0 animate-slideInLeft">
+              {/* Message Feed */}
+              <div className="flex-1 overflow-y-auto p-5 space-y-4 bg-[#fafcfb]">
+                {messages.map((msg) => {
+                  const isThisMsgSpeaking = tts.isSpeaking && tts.speakingMessageId === msg.id;
+
+                  return (
+                    <div
+                      key={msg.id}
+                      className={`flex gap-3 max-w-2xl animate-slideUp ${
+                        msg.sender === 'user' ? 'ml-auto flex-row-reverse' : 'mr-auto'
+                      }`}
+                    >
+                      <div
+                        className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 shadow-xs ${
+                          msg.sender === 'user'
+                            ? 'bg-[#2D6A4F] text-white'
+                            : 'bg-[#1B4332] text-emerald-100'
+                        }`}
+                      >
+                        {msg.sender === 'user' ? (
+                          <User className="w-4 h-4" />
+                        ) : (
+                          <Bot className="w-4 h-4" />
+                        )}
+                      </div>
+
+                      <div className="space-y-1.5 max-w-lg">
+                        <div
+                          className={`p-3.5 rounded-2xl text-xs sm:text-sm leading-relaxed ${
+                            msg.sender === 'user'
+                              ? 'bg-[#2D6A4F] text-white rounded-tr-none shadow-xs'
+                              : 'bg-white border border-[#e5ebe6] text-slate-800 rounded-tl-none shadow-2xs'
+                          }`}
+                        >
+                          <p className="whitespace-pre-wrap">{msg.text}</p>
+                        </div>
+
+                        {msg.suggestedActions && msg.suggestedActions.length > 0 && (
+                          <div className="flex flex-wrap gap-1 pt-1">
+                            {msg.suggestedActions.map((action, idx) => (
+                              <button
+                                key={idx}
+                                type="button"
+                                onClick={() => void handleSendMessage(action)}
+                                className="px-2.5 py-1 rounded-lg bg-white hover:bg-[#E8F5E9] border border-[#e5ebe6] text-[#2D6A4F] text-[10px] font-semibold transition-colors flex items-center gap-1 cursor-pointer"
+                              >
+                                <Sparkles className="w-3 h-3 text-amber-500" />
+                                <span>{action}</span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+
+                        <div
+                          className={`text-[10px] text-slate-400 flex items-center gap-2 ${
+                            msg.sender === 'user' ? 'justify-end' : 'justify-start'
+                          }`}
+                        >
+                          <span>{msg.timestamp}</span>
+                          {msg.sender === 'user' && (
+                            <span className="text-[#2D6A4F] font-semibold">• Saved to Reflections</span>
+                          )}
+                          {msg.scrubbed && (
+                            <span className="text-[#2D6A4F] font-semibold">• Confidential</span>
+                          )}
+                          {msg.sender === 'gemini' && tts.isSupported && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (isThisMsgSpeaking) {
+                                  tts.stop();
+                                } else {
+                                  tts.speak(msg.text, msg.id);
+                                }
+                              }}
+                              aria-label={isThisMsgSpeaking ? 'Stop audio playback' : 'Listen to response'}
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border font-semibold transition-colors cursor-pointer ${
+                                isThisMsgSpeaking
+                                  ? 'bg-rose-50 border-rose-200 text-rose-700 hover:bg-rose-100'
+                                  : 'bg-white border-[#e5ebe6] text-[#2D6A4F] hover:bg-[#E8F5E9]'
+                              }`}
+                            >
+                              {isThisMsgSpeaking ? (
+                                <>
+                                  <VolumeX className="w-3 h-3" />
+                                  <span>Stop</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Volume2 className="w-3 h-3" />
+                                  <span>Listen</span>
+                                </>
+                              )}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {isTyping && (
+                  <div className="flex gap-3 mr-auto">
+                    <div className="w-8 h-8 rounded-xl bg-[#1B4332] flex items-center justify-center text-emerald-100 shrink-0">
+                      <Bot className="w-4 h-4" />
+                    </div>
+                    <div className="p-3.5 rounded-xl bg-white border border-[#e5ebe6] text-slate-600 text-xs flex items-center gap-2">
+                      <RefreshCw className="w-3.5 h-3.5 animate-spin text-[#2D6A4F]" />
+                      <span>MindMitra is reflecting...</span>
+                    </div>
+                  </div>
+                )}
+
+                {chatError && (
+                  <div
+                    role="alert"
+                    className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex flex-wrap items-center justify-between gap-2 animate-fadeIn"
+                  >
+                    <div className="flex items-start gap-2">
+                      <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                      <span>{chatError}</span>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {failedTextMessage && (
+                        <button
+                          type="button"
+                          onClick={() => void handleSendMessage(failedTextMessage)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#2D6A4F] hover:bg-[#1B4332] text-white font-semibold cursor-pointer"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span>Retry</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setChatError(null);
+                          setFailedTextMessage(null);
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-white border border-rose-200 text-rose-700 font-semibold hover:bg-rose-100 cursor-pointer"
+                      >
+                        Dismiss
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div ref={chatEndRef} />
+              </div>
+
+              {/* Starter Prompts */}
+              <div className="px-4 py-2.5 bg-white border-t border-[#e5ebe6] overflow-x-auto flex items-center gap-2">
+                <span className="text-[10px] text-slate-500 shrink-0 font-medium flex items-center gap-1">
+                  <Lightbulb className="w-3 h-3 text-amber-500" />
+                  <span>Starters:</span>
+                </span>
+                {starterPrompts.map((prompt, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => void handleSendMessage(prompt)}
+                    disabled={isTyping}
+                    className="px-2.5 py-1 rounded-full bg-[#f4f7f5] hover:bg-[#E8F5E9] border border-[#e5ebe6] text-slate-700 hover:text-[#2D6A4F] text-[10px] font-medium whitespace-nowrap transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    {prompt}
+                  </button>
+                ))}
+              </div>
+
+              {/* Message Input Form */}
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void handleSendMessage();
+                }}
+                className="p-3.5 bg-white border-t border-[#e5ebe6] flex items-center gap-2"
+              >
+                <input
+                  type="text"
+                  value={inputMsg}
+                  onChange={(e) => setInputMsg(e.target.value)}
+                  placeholder="Share your thoughts and reflections here..."
+                  className="flex-1 px-4 py-2.5 rounded-xl bg-[#f8faf8] border border-[#e5ebe6] text-slate-800 text-xs sm:text-sm focus:outline-none focus:border-[#2D6A4F] focus:bg-white transition-all placeholder:text-slate-400"
+                />
+                <button
+                  type="submit"
+                  disabled={!inputMsg.trim() || isTyping}
+                  className="px-5 py-2.5 rounded-xl bg-[#2D6A4F] hover:bg-[#1B4332] text-white font-bold text-xs sm:text-sm shadow-xs btn-press flex items-center gap-1.5 disabled:opacity-40 cursor-pointer"
+                >
+                  <span>Send</span>
+                  <Send className="w-3.5 h-3.5" />
+                </button>
+              </form>
+            </div>
+          )}
         </div>
 
         {/* Onboarding Completion Action Bar */}

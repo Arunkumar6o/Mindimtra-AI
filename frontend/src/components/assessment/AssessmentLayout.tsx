@@ -185,7 +185,7 @@ export const AssessmentLayout: React.FC<AssessmentLayoutProps> = ({
           </div>
           <div className="flex items-center justify-center gap-2 text-sm font-bold text-[#1B4332]">
             <Loader2 className="w-4 h-4 animate-spin text-[#2D6A4F]" />
-            <span>Loading your assessment from Supabase...</span>
+            <span>Loading your wellness check-in...</span>
           </div>
         </div>
       </div>
@@ -234,7 +234,7 @@ export const AssessmentLayout: React.FC<AssessmentLayoutProps> = ({
               </div>
             )}
 
-            <div key={currentStep}>
+            <div key={currentStep} className="animate-slideInRight">
               {currentStep === 1 && (
                 <GeneralDetailsStep
                   user={user}

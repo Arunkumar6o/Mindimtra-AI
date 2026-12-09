@@ -234,7 +234,7 @@ export const EmotionalAnalysisHub: React.FC<EmotionalAnalysisHubProps> = ({
             role="tab"
             aria-selected={activeTab === 'chatbot-analysis'}
             onClick={() => switchTab('chatbot-analysis')}
-            className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold btn-press cursor-pointer ${
               activeTab === 'chatbot-analysis'
                 ? 'bg-[#2D6A4F] text-white shadow-2xs'
                 : 'text-slate-600 hover:text-[#1B4332] hover:bg-[#f4f7f5]'
@@ -249,7 +249,7 @@ export const EmotionalAnalysisHub: React.FC<EmotionalAnalysisHubProps> = ({
             role="tab"
             aria-selected={activeTab === 'final-ranking'}
             onClick={() => switchTab('final-ranking')}
-            className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold btn-press cursor-pointer ${
               activeTab === 'final-ranking'
                 ? 'bg-[#2D6A4F] text-white shadow-2xs'
                 : 'text-slate-600 hover:text-[#1B4332] hover:bg-[#f4f7f5]'
@@ -277,7 +277,7 @@ export const EmotionalAnalysisHub: React.FC<EmotionalAnalysisHubProps> = ({
 
       {/* TAB 1: CHATBOT ANALYSIS (MINIMALISTIC) */}
       {activeTab === 'chatbot-analysis' && (
-        <div className="space-y-6 animate-fadeIn">
+        <div key="tab-chatbot" className="space-y-6 animate-slideInLeft">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
             <form
               onSubmit={handleAnalyzeSingleReflection}
@@ -444,7 +444,7 @@ export const EmotionalAnalysisHub: React.FC<EmotionalAnalysisHubProps> = ({
           ) : (
             <>
               {/* Clean Round-Shape Final Ranking Hero */}
-              <div className="bg-white rounded-3xl p-6 sm:p-8 border border-[#e5ebe6] shadow-xs space-y-5">
+              <div className="bg-white rounded-3xl p-6 sm:p-8 border border-[#e5ebe6] shadow-xs card-interactive space-y-5 animate-slideInRight">
                 <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
                   <div className="flex flex-col sm:flex-row items-center gap-5">
                     <div className="relative w-32 h-32 flex items-center justify-center shrink-0">
@@ -527,7 +527,7 @@ export const EmotionalAnalysisHub: React.FC<EmotionalAnalysisHubProps> = ({
               {/* Below Round UI: Individual Assessment & Chatbot Ranking Cards */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                 {/* Assessment Ranking Card */}
-                <div className="bg-white rounded-3xl p-6 border border-[#e5ebe6] shadow-xs space-y-3">
+                <div className="bg-white rounded-3xl p-6 border border-[#e5ebe6] shadow-xs card-interactive space-y-3">
                   <div className="flex items-center justify-between">
                     <h3 className="text-sm font-bold text-[#1B4332] flex items-center gap-2">
                       <ClipboardCheck className="w-4 h-4 text-[#2D6A4F]" />

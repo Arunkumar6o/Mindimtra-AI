@@ -59,11 +59,13 @@ function createWelcomeMessage(userName: string): ChatMessage {
 export const FloatingAICompanion: React.FC<FloatingAICompanionProps> = ({ user }) => {
   const userId = resolveUserId(user);
   const [isOpen, setIsOpen] = useState<boolean>(false);
+  const [conversationId, setConversationId] = useState<string | undefined>(undefined);
   const [messages, setMessages] = useState<ChatMessage[]>(() => [
     createWelcomeMessage(user.name)
   ]);
   const [inputMsg, setInputMsg] = useState<string>('');
   const [isTyping, setIsTyping] = useState<boolean>(false);
+  const [chatError, setChatError] = useState<string | null>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
   const counterRef = useRef<number>(0);
 
@@ -81,6 +83,11 @@ export const FloatingAICompanion: React.FC<FloatingAICompanionProps> = ({ user }
       try {
         const stored = await getStoredUserMessages(userId);
         if (cancelled) return;
+
+        const existingConvId = stored.allMessages.find((m) => m.conversation_id)?.conversation_id;
+        if (existingConvId) {
+          setConversationId(existingConvId);
+        }
 
         const companionHistory = stored.allMessages.filter(
           (m) => m.source === 'gemini_companion'
@@ -132,8 +139,9 @@ export const FloatingAICompanion: React.FC<FloatingAICompanionProps> = ({ user }
     const text = (textToSend ?? inputMsg).trim();
     if (!text || isTyping) return;
 
+    const userMsgId = nextId('user');
     const userMessage: ChatMessage = {
-      id: nextId('user'),
+      id: userMsgId,
       sender: 'user',
       text,
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
@@ -141,46 +149,42 @@ export const FloatingAICompanion: React.FC<FloatingAICompanionProps> = ({ user }
 
     setMessages((prev) => [...prev, userMessage]);
     if (!textToSend) setInputMsg('');
+    setChatError(null);
     setIsTyping(true);
-
-    let botText = '';
-    let suggestedActions = [
-      'Try a 2-minute Guided Breathing session',
-      'Notice 5 things around you',
-      'Read Resilience Affirmation'
-    ];
-    let isScrubbed = false;
 
     try {
       const prefs = await getUserPreferences(userId).catch(() => null);
       const style = prefs?.communication_style || 'empathetic';
-      // Backend saves encrypted message, generates Gemini reply immediately, and
-      // queues asynchronous Level A RoBERTa message analysis without interrupting UX.
-      const companionResult = await sendCompanionMessage(text, { style });
-      botText = companionResult.replyText;
-      suggestedActions = companionResult.suggestedActions;
-      isScrubbed = companionResult.isScrubbed;
-    } catch {
-      botText =
-        'Thank you for sharing that with me. Taking a gentle breath right now can give your mind some breathing room. How does your body feel in this moment?';
+      const companionResult = await sendCompanionMessage(text, { style, conversationId });
+      if (companionResult.conversationId) {
+        setConversationId(companionResult.conversationId);
+      }
+      const geminiMsg: ChatMessage = {
+        id: companionResult.assistantMessageId || nextId('gemini'),
+        sender: 'gemini',
+        text: companionResult.replyText,
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        suggestedActions: companionResult.suggestedActions,
+        scrubbed: companionResult.isScrubbed
+      };
+      setMessages((prev) => [...prev, geminiMsg]);
+    } catch (err: unknown) {
+      setMessages((prev) => prev.filter((m) => m.id !== userMsgId));
+      setChatError(
+        err instanceof Error && err.message
+          ? err.message
+          : 'MindMitra could not reply right now. Please try again.'
+      );
+      if (!textToSend) setInputMsg(text);
+    } finally {
+      setIsTyping(false);
     }
-
-    const geminiMsg: ChatMessage = {
-      id: nextId('gemini'),
-      sender: 'gemini',
-      text: botText,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      suggestedActions,
-      scrubbed: isScrubbed
-    };
-
-    setMessages((prev) => [...prev, geminiMsg]);
-    setIsTyping(false);
   };
 
   const handleResetChat = async () => {
     if (window.confirm('Clear your companion chat history and start fresh?')) {
       await clearUserConversationHistory(userId);
+      setConversationId(undefined);
       setMessages([createWelcomeMessage(user.name)]);
     }
   };
@@ -211,7 +215,7 @@ export const FloatingAICompanion: React.FC<FloatingAICompanionProps> = ({ user }
           {/* Mobile Phone Layout Container */}
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-[390px] h-[min(680px,88vh)] rounded-[2.25rem] bg-white border-[3px] border-[#d8e8dc] shadow-2xl shadow-emerald-950/30 flex flex-col overflow-hidden relative"
+            className="w-full max-w-[390px] h-[min(680px,88vh)] rounded-[2.25rem] bg-white border-[3px] border-[#d8e8dc] shadow-2xl shadow-emerald-950/30 flex flex-col overflow-hidden relative animate-scaleIn"
           >
             {/* Mobile Top Notch & App Header */}
             <div className="bg-gradient-to-r from-[#1B4332] to-[#2D6A4F] text-white px-4 pt-3 pb-3.5 shrink-0">
@@ -274,7 +278,7 @@ export const FloatingAICompanion: React.FC<FloatingAICompanionProps> = ({ user }
               {messages.map((msg) => (
                 <div
                   key={msg.id}
-                  className={`flex gap-2 ${
+                  className={`flex gap-2 animate-slideUp ${
                     msg.sender === 'user' ? 'ml-auto flex-row-reverse' : 'mr-auto'
                   }`}
                 >
@@ -341,6 +345,12 @@ export const FloatingAICompanion: React.FC<FloatingAICompanionProps> = ({ user }
                     <RefreshCw className="w-3 h-3 animate-spin text-[#2D6A4F]" />
                     <span>Thinking...</span>
                   </div>
+                </div>
+              )}
+
+              {chatError && (
+                <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-[11px]">
+                  {chatError}
                 </div>
               )}
 

@@ -168,7 +168,7 @@ export const MindmitraDashboard: React.FC<MindmitraDashboardProps> = ({
               <button
                 type="button"
                 onClick={() => navigateToTab('dashboard')}
-                className="flex items-center gap-2 text-xs font-bold text-[#2D6A4F] hover:text-[#1B4332] bg-white px-3.5 py-2 rounded-xl border border-[#e5ebe6] shadow-2xs hover:shadow-xs transition-all cursor-pointer"
+                className="flex items-center gap-2 text-xs font-bold text-[#2D6A4F] hover:text-[#1B4332] bg-white px-3.5 py-2 rounded-xl border border-[#e5ebe6] shadow-2xs hover:shadow-xs btn-press cursor-pointer"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
                 <span>Back to Dashboard</span>
@@ -181,6 +181,7 @@ export const MindmitraDashboard: React.FC<MindmitraDashboardProps> = ({
           )}
 
           {/* VIEW SWITCHER */}
+          <div key={activeSidebarTab} className="animate-slideUp space-y-6">
           {activeSidebarTab === 'dashboard' ? (
             <>
               {/* Row 1: Scenic Hero Greeting Banner */}
@@ -320,6 +321,7 @@ export const MindmitraDashboard: React.FC<MindmitraDashboardProps> = ({
               </button>
             </div>
           )}
+          </div>
         </main>
       </div>
     </div>

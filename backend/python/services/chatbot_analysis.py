@@ -39,6 +39,15 @@ from utils.pii_sanitizer import sanitize_pii
 _analysis_executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="roberta-msg")
 
 
+class GeminiServiceError(RuntimeError):
+    """Raised when Google Gemini cannot generate a real conversational reply."""
+
+    def __init__(self, message: str, status_code: int = 502, code: str = "gemini_error"):
+        super().__init__(message)
+        self.status_code = status_code
+        self.code = code
+
+
 def _extract_plaintext_from_message(msg_row: Dict[str, Any]) -> str:
     """Safely obtain plaintext for authorized user via AES-256-GCM decryption or fallback."""
     if msg_row.get("is_encrypted") and msg_row.get("encrypted_content"):
@@ -82,105 +91,320 @@ def get_or_create_active_conversation(user_id: str, user_token: str) -> str:
     return created[0]["id"]
 
 
+def load_user_assessment_context(user_id: str, user_token: str) -> Dict[str, Any]:
+    """
+    Fetch the authenticated user's latest wellness assessment & RoBERTa reflection profile
+    under RLS so the companion asks wellness questions grounded in their assessment data.
+    """
+    context: Dict[str, Any] = {
+        "has_assessment": False,
+        "summary_lines": [],
+        "focus_areas": [],
+        "who5_percentage": None,
+        "who5_category": None,
+        "stress_frequency": "",
+        "sleep_quality": "",
+        "sleep_duration": "",
+        "concentration_difficulty": "",
+        "social_connection": "",
+        "emotional_challenges": [],
+        "improvement_areas": [],
+        "wellness_goals": [],
+        "dominant_emotions": [],
+    }
+
+    try:
+        assess_rows = rest_select(
+            "user_assessments",
+            user_token,
+            filters={"user_id": f"eq.{user_id}"},
+            select="id,total_score,who5_raw_score,who5_percentage,score_category,custom_responses,completed_at",
+            order="completed_at.desc",
+            limit=1,
+        )
+    except SupabaseError:
+        assess_rows = []
+
+    if assess_rows:
+        row = assess_rows[0]
+        raw_who5 = row.get("who5_raw_score") if row.get("who5_raw_score") is not None else row.get("total_score")
+        pct_who5 = row.get("who5_percentage") if row.get("who5_percentage") is not None else (int(raw_who5) * 4 if raw_who5 is not None else None)
+        cat_who5 = row.get("score_category") or ""
+        custom = row.get("custom_responses") or {}
+        physical = custom.get("physicalWellbeing") or {}
+        self_analysis = custom.get("selfAnalysis") or {}
+        prefs = custom.get("wellnessPreferences") or {}
+        sanitized_ft = custom.get("freeTextReflectionsSanitized") or {}
+
+        sleep_q = str(physical.get("sleepQuality") or "").strip()
+        sleep_d = str(physical.get("sleepDuration") or "").strip()
+        activity = str(physical.get("physicalActivity") or "").strip()
+        stress_f = str(self_analysis.get("stressFrequency") or "").strip()
+        focus_d = str(self_analysis.get("concentrationDifficulty") or "").strip()
+        social_c = str(self_analysis.get("socialConnection") or "").strip()
+        challenges = [str(c).strip() for c in (self_analysis.get("emotionalChallenges") or []) if str(c).strip()]
+        improvements = [str(i).strip() for i in (self_analysis.get("improvementAreas") or []) if str(i).strip()]
+        goals = [str(g).strip() for g in (prefs.get("wellnessGoals") or []) if str(g).strip()]
+
+        lines: List[str] = []
+        focus_areas: List[str] = []
+
+        if pct_who5 is not None:
+            lines.append(f"- WHO-5 Well-being Index: {pct_who5}% ({cat_who5 or 'Recorded'})")
+        if stress_f:
+            lines.append(f"- Stress Frequency: {stress_f}")
+            if any(k in stress_f.lower() for k in ("often", "frequent", "always", "constant", "sometimes")):
+                focus_areas.append(f"managing recurring stress ({stress_f})")
+        if sleep_q or sleep_d:
+            lines.append(f"- Sleep Pattern: quality={sleep_q or 'unspecified'}, duration={sleep_d or 'unspecified'}")
+            if any(k in sleep_q.lower() for k in ("poor", "restless", "fragmented")) or any(k in sleep_d.lower() for k in ("less than 5", "5–6", "5-6")):
+                focus_areas.append(f"restorative sleep ({sleep_q or sleep_d})")
+        if activity:
+            lines.append(f"- Physical Activity: {activity}")
+        if focus_d:
+            lines.append(f"- Concentration / Focus Difficulty: {focus_d}")
+            if any(k in focus_d.lower() for k in ("often", "always", "difficult", "most", "sometimes")):
+                focus_areas.append("mental focus and grounding")
+        if social_c:
+            lines.append(f"- Social Connection: {social_c}")
+            if any(k in social_c.lower() for k in ("isolated", "rarely", "disconnected", "minimal", "lonely")):
+                focus_areas.append("feeling supported and socially connected")
+        if challenges:
+            lines.append(f"- Reported Emotional Challenges: {', '.join(challenges)}")
+            focus_areas.extend(challenges[:3])
+        if improvements:
+            lines.append(f"- Desired Improvement Areas: {', '.join(improvements)}")
+            focus_areas.extend(improvements[:3])
+        if goals:
+            lines.append(f"- Wellness Goals: {', '.join(goals)}")
+            focus_areas.extend(goals[:2])
+
+        if isinstance(sanitized_ft, dict):
+            notes = [f"{k}: {str(v).strip()}" for k, v in sanitized_ft.items() if isinstance(v, str) and v.strip()]
+            if notes:
+                lines.append("- Sanitized Assessment Reflections: " + " | ".join(notes)[:500])
+
+        context.update({
+            "has_assessment": True,
+            "who5_percentage": pct_who5,
+            "who5_category": cat_who5,
+            "stress_frequency": stress_f,
+            "sleep_quality": sleep_q,
+            "sleep_duration": sleep_d,
+            "concentration_difficulty": focus_d,
+            "social_connection": social_c,
+            "emotional_challenges": challenges,
+            "improvement_areas": improvements,
+            "wellness_goals": goals,
+            "summary_lines": lines,
+            "focus_areas": list(dict.fromkeys(focus_areas)),
+        })
+
+    try:
+        ea_rows = rest_select(
+            "assessment_emotion_analyses",
+            user_token,
+            filters={"user_id": f"eq.{user_id}"},
+            select="dominant_emotions,who5_percentage,who5_category",
+            order="analyzed_at.desc",
+            limit=1,
+        )
+        if ea_rows:
+            dom = [str(e) for e in (ea_rows[0].get("dominant_emotions") or []) if str(e).strip()]
+            if dom:
+                context["dominant_emotions"] = dom
+                context["summary_lines"].append(f"- Dominant Emotion Tone from Reflections: {', '.join(dom)}")
+                context["has_assessment"] = True
+    except SupabaseError:
+        pass
+
+    return context
+
+
+def load_recent_conversation_context(
+    user_id: str,
+    user_token: str,
+    conversation_id: str,
+    limit: int = 12,
+) -> List[Dict[str, str]]:
+    """
+    Load PII-scrubbed recent conversation turns in chronological order as structured
+    Gemini multi-turn items (`role`: 'user' | 'model', `text`: str).
+    """
+    try:
+        rows = rest_select(
+            "messages",
+            user_token,
+            filters={"user_id": f"eq.{user_id}", "conversation_id": f"eq.{conversation_id}"},
+            select="id,role,content,encrypted_content,encryption_iv,encryption_tag,is_encrypted,sanitized_content,created_at",
+            order="created_at.desc",
+            limit=limit,
+        )
+    except SupabaseError:
+        return []
+
+    turns: List[Dict[str, str]] = []
+    for m in reversed(rows):
+        raw_role = str(m.get("role") or "user").lower()
+        if raw_role not in ("user", "assistant"):
+            continue
+        raw = _extract_plaintext_from_message(m)
+        scrubbed = sanitize_pii(raw)["sanitized"].strip()
+        if not scrubbed:
+            continue
+        gemini_role = "user" if raw_role == "user" else "model"
+        text_val = scrubbed[:800]
+        if turns and turns[-1]["role"] == gemini_role:
+            turns[-1]["text"] = f"{turns[-1]['text']}\n{text_val}"
+        else:
+            turns.append({"role": gemini_role, "text": text_val})
+    return turns
+
+
 def generate_companion_reply(
     sanitized_user_message: str,
     style: str = "empathetic",
-    recent_context: Optional[List[str]] = None,
+    recent_context: Optional[List[Dict[str, str]]] = None,
+    assessment_context: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """Generate an empathetic AI Companion reply via Gemini (with safe fallback)."""
-    reply_text = ""
-    suggested_actions = [
-        "Log this reflection in Mood Tracker",
-        "Try a 2-minute Guided Breathing session",
-        "Visit MY MIRROR for journaling",
-    ]
-    model_used = "mindmitra-fallback"
-
-    if settings.GEMINI_API_KEY:
-        style_map = {
-            "gentle": "Use a gentle, soothing, soft grounding tone with calming presence.",
-            "direct": "Be clear, supportive, and structured with practical coping steps.",
-            "reflective": "Ask gentle, thoughtful questions that help the user explore their feelings.",
-            "empathetic": "Respond with genuine empathy, warmth, and non-judgmental validation.",
-        }
-        style_instruction = style_map.get(style, style_map["empathetic"])
-        context_block = ""
-        if recent_context:
-            context_block = "Recent conversation context:\n" + "\n".join(recent_context[-4:]) + "\n\n"
-
-        prompt = (
-            f"You are MindMitra, a compassionate and supportive emotional well-being companion.\n"
-            f"Guidance style: {style_instruction}\n"
-            f"{context_block}"
-            f"User message: \"{sanitized_user_message}\"\n\n"
-            "Instructions:\n"
-            "1. Respond with empathy, warmth, and non-judgmental emotional support in 2 concise paragraphs.\n"
-            "2. Do NOT clinically diagnose any mental health condition or prescribe treatment.\n"
-            "3. At the end on a new line include 3 short action chips:\n"
-            "SUGGESTIONS: [Short action 1 | Short action 2 | Short action 3]"
+    """
+    Generate a genuine contextual conversational reply via Google Gemini using
+    structured multi-turn history and natural compassionate instructions.
+    Raises GeminiServiceError on API failure instead of returning static mock text.
+    """
+    if not settings.GEMINI_API_KEY or "your_gemini" in settings.GEMINI_API_KEY:
+        raise GeminiServiceError(
+            "AI Companion replies are currently unavailable until the service configuration key is set.",
+            status_code=503,
+            code="gemini_api_key_missing",
         )
 
-        for candidate_model in ("gemini-1.5-flash", "gemini-2.0-flash", "gemini-2.5-flash"):
-            try:
-                url = f"https://generativelanguage.googleapis.com/v1beta/models/{candidate_model}:generateContent?key={settings.GEMINI_API_KEY}"
-                resp = requests.post(
-                    url,
-                    json={
-                        "contents": [{"parts": [{"text": prompt}]}],
-                        "generationConfig": {"temperature": 0.6, "maxOutputTokens": 500},
-                    },
-                    timeout=12,
-                )
-                if resp.status_code == 200:
-                    data = resp.json()
-                    raw = (
-                        data.get("candidates", [{}])[0]
-                        .get("content", {})
-                        .get("parts", [{}])[0]
-                        .get("text", "")
-                    )
-                    if raw:
-                        full_text = raw.strip()
-                        match = re.search(r"SUGGESTIONS:\s*\[([^\]]+)\]", full_text, re.IGNORECASE)
-                        if match:
-                            parsed = [s.strip() for s in match.group(1).split("|") if s.strip()]
-                            if parsed:
-                                suggested_actions = parsed[:3]
-                            full_text = re.sub(r"SUGGESTIONS:\s*\[([^\]]+)\]", "", full_text, flags=re.IGNORECASE).strip()
-                        reply_text = full_text
-                        model_used = candidate_model
-                        break
-            except Exception:
-                continue
-
-    if not reply_text:
-        lower = sanitized_user_message.lower()
-        if any(w in lower for w in ("anxious", "anxiety", "overwhelm", "stress", "worried", "panic")):
-            reply_text = (
-                "Thank you for sharing how heavy things feel right now. Feeling overwhelmed when pressure builds "
-                "up is a very real response. Taking a few slow, steady exhales can give your nervous system room to settle.\n\n"
-                "What feels like the single smallest thing you could take off your plate right now?"
-            )
-            suggested_actions = ["Start 4-7-8 Breathing", "Try 5-4-3-2-1 Grounding", "Break task into one small step"]
-        elif any(w in lower for w in ("sad", "alone", "lonely", "down", "tired", "exhausted", "cry")):
-            reply_text = (
-                "I hear how draining this feels, and your feelings deserve care without judgment. You don't have to "
-                "figure everything out at once.\n\n"
-                "What gentle activity would bring you even a small sense of comfort in this moment?"
-            )
-            suggested_actions = ["Take a quiet pause", "Write in MY MIRROR", "Reach out to someone you trust"]
-        else:
-            reply_text = (
-                "Thank you for opening up and sharing what's on your mind. Checking in with yourself like this is "
-                "a meaningful way to stay grounded.\n\n"
-                "Notice how your breathing and body feel right now—would you like to explore that thought a little more?"
-            )
-
-    return {
-        "response": reply_text,
-        "suggested_actions": suggested_actions,
-        "model_used": model_used,
+    style_map = {
+        "gentle": "Use a gentle, unhurried, reassuring tone.",
+        "direct": "Be warm, grounded, clear, and constructively supportive.",
+        "reflective": "Be attentive, curious, and gently reflective.",
+        "empathetic": "Be warm, empathetic, validating, and conversational.",
     }
+    style_instruction = style_map.get(style, style_map["empathetic"])
+    assessment_ctx = assessment_context or {}
+
+    assessment_note = ""
+    if assessment_ctx.get("has_assessment") and assessment_ctx.get("summary_lines"):
+        assessment_note = (
+            "\n\nSubtle Background Context from User's Initial Check-in (use gently ONLY when relevant to what the user brings up now; never turn the chat into a questionnaire or bring up unrelated fields):\n"
+            + "\n".join(assessment_ctx["summary_lines"])
+        )
+
+    system_instruction = (
+        "You are MindMitra, a compassionate emotional well-being companion having a natural two-way conversation.\n"
+        f"Tone guidance: {style_instruction}\n\n"
+        "CONVERSATIONAL GUIDELINES:\n"
+        "1. Listen closely to what the user just said and respond directly to their actual situation and emotion.\n"
+        "2. Use the conversation history naturally so follow-up messages (e.g., 'What should I prepare?' after mentioning an interview) connect seamlessly without asking them to repeat themselves.\n"
+        "3. Match their mood authentically:\n"
+        "   - If they share good news (e.g. 'I had a good day'), celebrate warmly with them and ask what made it good — do NOT give unsolicited stress tips.\n"
+        "   - If they don't feel like talking much, acknowledge gently and give them low-pressure space.\n"
+        "   - If they share stress, anxiety, or sadness, respond specifically to what they named.\n"
+        "4. Sound human, conversational, and caring — NOT like a form, intake quiz, or template.\n"
+        "5. Do NOT suggest breathing exercises or wellness activities on every single turn; only offer practical ideas when helpful or asked.\n"
+        "6. Keep replies concise and natural (usually 2–4 warm sentences, or slightly more if they ask a specific question) so they work seamlessly both when read and when spoken aloud.\n"
+        "7. Never claim to diagnose or treat any medical/mental health condition, and never repeat phrasing verbatim from earlier turns.\n"
+        "8. Optional: on a final line only when helpful, include 2–3 short natural follow-up reply options formatted as:\n"
+        "SUGGESTIONS: [Short reply 1 | Short reply 2]"
+        f"{assessment_note}"
+    )
+
+    contents: List[Dict[str, Any]] = []
+    if recent_context:
+        for turn in recent_context[-12:]:
+            if isinstance(turn, dict) and turn.get("text"):
+                role = "model" if turn.get("role") in ("model", "assistant") else "user"
+                if contents and contents[-1]["role"] == role:
+                    contents[-1]["parts"][0]["text"] += "\n" + str(turn["text"])
+                else:
+                    contents.append({"role": role, "parts": [{"text": str(turn["text"])}]})
+            elif isinstance(turn, str) and turn.strip():
+                role = "model" if turn.startswith(("MindMitra:", "Companion:")) else "user"
+                cleaned_turn = re.sub(r"^(User|MindMitra|Companion):\s*", "", turn).strip()
+                if cleaned_turn:
+                    if contents and contents[-1]["role"] == role:
+                        contents[-1]["parts"][0]["text"] += "\n" + cleaned_turn
+                    else:
+                        contents.append({"role": role, "parts": [{"text": cleaned_turn}]})
+
+    if contents and contents[-1]["role"] == "user":
+        contents[-1]["parts"][0]["text"] += f"\n\n{sanitized_user_message}"
+    else:
+        contents.append({"role": "user", "parts": [{"text": sanitized_user_message}]})
+
+    last_status = 502
+    last_error_msg = "Gemini service did not return a response."
+
+    for candidate_model in ("gemini-2.5-flash", "gemini-2.0-flash", "gemini-2.0-flash-lite"):
+        try:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{candidate_model}:generateContent?key={settings.GEMINI_API_KEY}"
+            resp = requests.post(
+                url,
+                json={
+                    "system_instruction": {"parts": [{"text": system_instruction}]},
+                    "contents": contents,
+                    "generationConfig": {"temperature": 0.72, "maxOutputTokens": 700},
+                },
+                timeout=18,
+            )
+            if resp.status_code == 200:
+                data = resp.json()
+                raw = (
+                    data.get("candidates", [{}])[0]
+                    .get("content", {})
+                    .get("parts", [{}])[0]
+                    .get("text", "")
+                )
+                if raw and raw.strip():
+                    full_text = raw.strip()
+                    suggested_actions: List[str] = []
+                    match = re.search(r"SUGGESTIONS:\s*\[([^\]]+)\]", full_text, re.IGNORECASE)
+                    if match:
+                        suggested_actions = [s.strip() for s in match.group(1).split("|") if s.strip()][:3]
+                        full_text = re.sub(r"SUGGESTIONS:\s*\[([^\]]+)\]", "", full_text, flags=re.IGNORECASE).strip()
+                    return {
+                        "response": full_text,
+                        "suggested_actions": suggested_actions,
+                        "model_used": candidate_model,
+                    }
+                last_status = 502
+                last_error_msg = f"Gemini ({candidate_model}) returned an empty response."
+            else:
+                err_msg = ""
+                try:
+                    err_msg = (resp.json().get("error") or {}).get("message", "")
+                except Exception:
+                    pass
+                print(f"[Gemini] {candidate_model} returned HTTP {resp.status_code}: {err_msg[:180]}")
+                last_status = resp.status_code
+                last_error_msg = err_msg or f"Gemini API returned HTTP {resp.status_code}."
+
+                if resp.status_code in (400, 401, 403) and any(
+                    tok in err_msg.lower() for tok in ("api key", "leaked", "permission", "expired", "invalid")
+                ):
+                    raise GeminiServiceError(
+                        "AI Companion service key needs updating before live replies can resume. Please refresh the key and restart.",
+                        status_code=resp.status_code,
+                        code="gemini_api_key_invalid",
+                    )
+        except GeminiServiceError:
+            raise
+        except requests.Timeout as exc:
+            print(f"[Gemini] {candidate_model} timed out")
+            last_status = 504
+            last_error_msg = "Gemini API request timed out. Please retry."
+            raise GeminiServiceError(last_error_msg, status_code=504, code="gemini_timeout") from exc
+        except requests.RequestException as exc:
+            print(f"[Gemini] {candidate_model} network error: {type(exc).__name__}")
+            last_status = 503
+            last_error_msg = "Unable to reach Google Gemini right now. Check internet connection and retry."
+
+    raise GeminiServiceError(last_error_msg, status_code=last_status if last_status >= 400 else 502, code="gemini_failed")
 
 
 def save_encrypted_message(

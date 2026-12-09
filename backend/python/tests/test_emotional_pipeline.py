@@ -345,6 +345,184 @@ class MindMitraPipelineTests(unittest.TestCase):
         self.assertFalse(r_empty["is_sufficient_data"])
         self.assertEqual(r_empty["combined_profile"]["status_message"], "Insufficient data for a reliable combined profile")
 
+    def test_08_chatbot_gemini_uses_assessment_wellness_context(self):
+        class FakeResp:
+            status_code = 200
+
+            @staticmethod
+            def json():
+                return {
+                    "candidates": [
+                        {
+                            "content": {
+                                "parts": [
+                                    {
+                                        "text": (
+                                            "I hear how tiring poor sleep has been alongside frequent stress.\n\n"
+                                            "Since your assessment noted restless sleep, what usually helps you wind down before bed?\n"
+                                            "SUGGESTIONS: [Share sleep routine | Try evening breathing | Reflect on stressors]"
+                                        )
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                }
+
+        captured_payloads = []
+
+        def fake_post(url, json=None, timeout=14):
+            captured_payloads.append((url, json))
+            return FakeResp()
+
+        assessment_ctx = {
+            "has_assessment": True,
+            "who5_percentage": 44,
+            "who5_category": "Low Well-being",
+            "stress_frequency": "Often",
+            "sleep_quality": "Restless",
+            "emotional_challenges": ["Overthinking"],
+            "improvement_areas": ["Better Sleep"],
+            "summary_lines": [
+                "- WHO-5 Well-being Index: 44% (Low Well-being)",
+                "- Stress Frequency: Often",
+                "- Sleep Pattern: quality=Restless, duration=5-6 hours",
+            ],
+            "focus_areas": ["managing recurring stress (Often)", "restorative sleep (Restless)"],
+        }
+
+        with patch.object(chatbot_analysis.settings, "GEMINI_API_KEY", "test-key-123"), patch.object(
+            chatbot_analysis.requests, "post", side_effect=fake_post
+        ):
+            res = chatbot_analysis.generate_companion_reply(
+                sanitized_user_message="What should I prepare?",
+                style="empathetic",
+                recent_context=[
+                    {"role": "user", "text": "I have an interview tomorrow."},
+                    {"role": "model", "text": "Interviews can bring up real nerves. How are you feeling about it?"},
+                ],
+                assessment_context=assessment_ctx,
+            )
+
+        self.assertEqual(res["model_used"], "gemini-2.5-flash")
+        self.assertIn("wind down before bed", res["response"])
+        self.assertEqual(len(res["suggested_actions"]), 3)
+        self.assertTrue(captured_payloads)
+        contents = captured_payloads[0][1]["contents"]
+        self.assertEqual([c["role"] for c in contents], ["user", "model", "user"])
+        self.assertIn("interview tomorrow", contents[0]["parts"][0]["text"])
+        self.assertIn("What should I prepare?", contents[2]["parts"][0]["text"])
+        sys_text = captured_payloads[0][1]["system_instruction"]["parts"][0]["text"]
+        self.assertIn("WHO-5 Well-being Index: 44%", sys_text)
+        self.assertIn("celebrate warmly", sys_text)
+
+        # Verify Gemini rejection raises explicit GeminiServiceError instead of silent fake fallback
+        class InvalidKeyResp:
+            status_code = 403
+
+            @staticmethod
+            def json():
+                return {"error": {"message": "Your API key was reported as leaked."}}
+
+        with patch.object(chatbot_analysis.settings, "GEMINI_API_KEY", "leaked-key"), patch.object(
+            chatbot_analysis.requests, "post", return_value=InvalidKeyResp()
+        ):
+            with self.assertRaises(chatbot_analysis.GeminiServiceError) as ctx:
+                chatbot_analysis.generate_companion_reply(
+                    sanitized_user_message="Hello",
+                    style="empathetic",
+                    assessment_context=assessment_ctx,
+                )
+        self.assertEqual(ctx.exception.status_code, 403)
+        self.assertEqual(ctx.exception.code, "gemini_api_key_invalid")
+
+    def test_09_voice_and_text_modes_share_chat_pipeline(self):
+        import routes.chat as chat_route
+
+        saved_calls = []
+        queued_calls = []
+
+        def fake_save_message(user_id, user_token, conversation_id, role, source, raw_content, metadata=None):
+            saved_calls.append({
+                "conversation_id": conversation_id,
+                "role": role,
+                "source": source,
+                "metadata": metadata or {},
+            })
+            return {
+                "message_row": {"id": f"msg-{role}-{len(saved_calls)}"},
+                "scrubbed_text": raw_content,
+                "pii_protected": False,
+                "pii_entities": [],
+            }
+
+        def fake_schedule(**kwargs):
+            queued_calls.append(kwargs)
+
+        fake_user = {"id": "00000000-0000-0000-0000-000000000001", "email": "u@example.com", "name": "Alex"}
+
+        with patch("middleware.auth.verify_user_jwt", return_value=fake_user), patch.object(
+            chat_route,
+            "load_recent_conversation_context",
+            return_value=[{"role": "user", "text": "Earlier I mentioned work stress."}],
+        ), patch.object(
+            chat_route, "load_user_assessment_context", return_value={"has_assessment": True, "summary_lines": ["- WHO-5 Well-being Index: 60%"]}
+        ), patch.object(
+            chat_route, "save_encrypted_message", side_effect=fake_save_message
+        ), patch.object(
+            chat_route, "schedule_background_message_analysis", side_effect=fake_schedule
+        ), patch.object(
+            chat_route,
+            "generate_companion_reply",
+            return_value={
+                "response": "I hear you. How is that feeling for you today?",
+                "suggested_actions": [],
+                "model_used": "gemini-2.5-flash",
+            },
+        ):
+            r_voice = self.client.post(
+                "/api/chat/respond",
+                headers={"Authorization": "Bearer test-jwt"},
+                json={
+                    "message": "I woke up tired and stressed.",
+                    "conversation_id": "conv-shared-123",
+                    "input_mode": "voice",
+                },
+            )
+
+        self.assertEqual(r_voice.status_code, 200)
+        body = r_voice.get_json()
+        self.assertEqual(body["conversation_id"], "conv-shared-123")
+        self.assertTrue(body["emotion_analysis_queued"])
+        self.assertEqual(len(queued_calls), 1)
+        self.assertEqual(queued_calls[0]["conversation_id"], "conv-shared-123")
+        self.assertEqual(saved_calls[0]["source"], "gemini_companion")
+        self.assertEqual(saved_calls[0]["metadata"].get("input_mode"), "voice")
+
+        # When Gemini fails, no fake message should be persisted
+        saved_calls_err = []
+        with patch("middleware.auth.verify_user_jwt", return_value=fake_user), patch.object(
+            chat_route, "load_recent_conversation_context", return_value=[]
+        ), patch.object(
+            chat_route, "load_user_assessment_context", return_value={"has_assessment": False}
+        ), patch.object(
+            chat_route, "save_encrypted_message", side_effect=lambda *a, **kw: saved_calls_err.append(a)
+        ), patch.object(
+            chat_route,
+            "generate_companion_reply",
+            side_effect=chatbot_analysis.GeminiServiceError("Key rejected", status_code=403, code="gemini_api_key_invalid"),
+        ):
+            r_err = self.client.post(
+                "/api/chat/respond",
+                headers={"Authorization": "Bearer test-jwt"},
+                json={"message": "Hello", "conversation_id": "conv-shared-123"},
+            )
+        self.assertEqual(r_err.status_code, 403)
+        err_body = r_err.get_json()
+        self.assertFalse(err_body["success"])
+        self.assertEqual(err_body["error_code"], "gemini_api_key_invalid")
+        self.assertEqual(len(saved_calls_err), 0)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
