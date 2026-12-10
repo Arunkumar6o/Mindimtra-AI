@@ -20,6 +20,7 @@ import {
   analyzeCompleteConversationViaBackend,
   analyzeSingleChatMessageViaBackend,
   generateFinalRankingViaBackend,
+  getFinalRankingHistoryViaBackend,
   getLatestFinalRankingViaBackend,
   type ConversationAnalysisResult,
   type FinalRankingRecord
@@ -59,6 +60,7 @@ export const EmotionalAnalysisHub: React.FC<EmotionalAnalysisHubProps> = ({ user
 
   // Combined Final Ranking State
   const [finalRanking, setFinalRanking] = useState<FinalRankingRecord | null>(null);
+  const [rankingHistory, setRankingHistory] = useState<FinalRankingRecord[]>([]);
   const [isLoadingRanking, setIsLoadingRanking] = useState(true);
   const [isComputingRanking, setIsComputingRanking] = useState(false);
 
@@ -89,8 +91,12 @@ export const EmotionalAnalysisHub: React.FC<EmotionalAnalysisHubProps> = ({ user
     if (!userId) return;
     setIsLoadingRanking(true);
     try {
-      const res = await getLatestFinalRankingViaBackend(false);
+      const [res, histRes] = await Promise.all([
+        getLatestFinalRankingViaBackend(false),
+        getFinalRankingHistoryViaBackend(8).catch(() => ({ success: true, history: [] }))
+      ]);
       setFinalRanking(res.latest);
+      setRankingHistory(histRes.history || []);
       setErrorMsg(null);
     } catch (err: any) {
       setErrorMsg(err?.message || 'Unable to load wellness ranking.');
@@ -111,8 +117,9 @@ export const EmotionalAnalysisHub: React.FC<EmotionalAnalysisHubProps> = ({ user
       getLatestFinalRankingViaBackend(false).catch((err: any) => {
         if (!cancelled) setErrorMsg(err?.message || 'Unable to load wellness ranking.');
         return null;
-      })
-    ]).then(([bundle, rankRes]) => {
+      }),
+      getFinalRankingHistoryViaBackend(8).catch(() => ({ success: true, history: [] }))
+    ]).then(([bundle, rankRes, histRes]) => {
       if (cancelled) return;
       if (bundle) {
         setMessages(bundle.allUserMessages);
@@ -120,6 +127,9 @@ export const EmotionalAnalysisHub: React.FC<EmotionalAnalysisHubProps> = ({ user
       }
       if (rankRes) {
         setFinalRanking(rankRes.latest);
+      }
+      if (histRes) {
+        setRankingHistory(histRes.history || []);
       }
       setIsLoadingChat(false);
       setIsLoadingRanking(false);
@@ -589,6 +599,136 @@ export const EmotionalAnalysisHub: React.FC<EmotionalAnalysisHubProps> = ({ user
             )}
           </div>
         </div>
+
+        {/* Emotional Patterns Over Time & Historical Comparison */}
+        {(() => {
+          const POSITIVE_EMOTIONS = new Set([
+            'joy', 'gratitude', 'optimism', 'relief', 'pride', 'love', 'admiration', 'amusement', 'approval', 'caring', 'excitement', 'calm'
+          ]);
+          const timelinePoints = messages.slice(-14).map((m, idx) => {
+            const grouped = (m.roberta_analysis?.grouped_emotions || {}) as Record<string, number>;
+            const primary = (m.roberta_analysis?.primary_emotion || m.detected_emotion || 'neutral').toLowerCase();
+            const posSignal =
+              grouped['Positive & Hopeful'] ??
+              (POSITIVE_EMOTIONS.has(primary) ? Math.round((m.roberta_analysis?.primary_score ?? 0.65) * 100) : 28);
+            const supportSignal =
+              (grouped['Stress & Worry'] || 0) + (grouped['Low Mood / Sadness'] || 0);
+            const normPos = Math.max(8, Math.min(95, posSignal));
+            const normSup = Math.max(5, Math.min(95, supportSignal || (POSITIVE_EMOTIONS.has(primary) ? 15 : 42)));
+            return {
+              id: m.id || String(idx),
+              label: new Date(m.created_at).toLocaleDateString([], { month: 'short', day: 'numeric' }),
+              emotion: m.roberta_analysis?.primary_emotion || m.detected_emotion || 'Neutral',
+              posScore: normPos,
+              supportScore: normSup
+            };
+          });
+
+          const chartW = 540;
+          const chartH = 140;
+          const padX = 24;
+          const padY = 18;
+          const posCoords = timelinePoints.map((pt, i) => ({
+            x: timelinePoints.length <= 1 ? chartW / 2 : padX + (i / (timelinePoints.length - 1)) * (chartW - 2 * padX),
+            y: chartH - padY - (pt.posScore / 100) * (chartH - 2 * padY)
+          }));
+          const supCoords = timelinePoints.map((pt, i) => ({
+            x: timelinePoints.length <= 1 ? chartW / 2 : padX + (i / (timelinePoints.length - 1)) * (chartW - 2 * padX),
+            y: chartH - padY - (pt.supportScore / 100) * (chartH - 2 * padY)
+          }));
+          const toLine = (pts: { x: number; y: number }[]) =>
+            pts.map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+
+          return (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+              <div className="lg:col-span-7 bg-white rounded-3xl p-6 border border-[#e5ebe6] shadow-xs card-interactive space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                  <div>
+                    <h4 className="text-sm font-bold text-[#1B4332]">Emotional Signals Over Time</h4>
+                    <p className="text-[11px] text-slate-500">
+                      Track uplift vs support signals across your recent conversation messages
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-3 text-[11px] font-semibold">
+                    <span className="inline-flex items-center gap-1.5 text-[#2D6A4F]">
+                      <span className="w-2.5 h-2.5 rounded-full bg-[#2D6A4F]" /> Positive / Uplift
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 text-amber-600">
+                      <span className="w-2.5 h-2.5 rounded-full bg-amber-500" /> Support Needed
+                    </span>
+                  </div>
+                </div>
+
+                {timelinePoints.length < 2 ? (
+                  <p className="text-xs text-slate-500 py-8 text-center">
+                    Send at least 2 messages with MindMitra to plot your emotional signal trajectory over time.
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    <svg viewBox={`0 0 ${chartW} ${chartH}`} className="w-full h-36 overflow-visible">
+                      {[25, 50, 75].map((pct) => {
+                        const y = chartH - padY - (pct / 100) * (chartH - 2 * padY);
+                        return (
+                          <line key={pct} x1={padX} y1={y} x2={chartW - padX} y2={y} stroke="#e2e8f0" strokeDasharray="3 3" strokeWidth="1" />
+                        );
+                      })}
+                      <path d={toLine(supCoords)} fill="none" stroke="#D97706" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+                      <path d={toLine(posCoords)} fill="none" stroke="#2D6A4F" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+                      {posCoords.map((p, idx) => (
+                        <circle key={`pos-${idx}`} cx={p.x} cy={p.y} r="3.5" fill="#2D6A4F" stroke="#fff" strokeWidth="1.5">
+                          <title>{`${timelinePoints[idx].label}: ${timelinePoints[idx].emotion}`}</title>
+                        </circle>
+                      ))}
+                      {supCoords.map((p, idx) => (
+                        <circle key={`sup-${idx}`} cx={p.x} cy={p.y} r="3" fill="#D97706" stroke="#fff" strokeWidth="1.2" />
+                      ))}
+                    </svg>
+                    <div className="flex justify-between text-[10px] text-slate-400 px-1">
+                      <span>{timelinePoints[0]?.label}</span>
+                      <span>Latest: {timelinePoints[timelinePoints.length - 1]?.label} ({timelinePoints[timelinePoints.length - 1]?.emotion})</span>
+                    </div>
+                  </div>
+                )}
+
+                <p className="text-[11px] text-slate-500 bg-[#f8faf8] px-3 py-2 rounded-xl border border-[#e5ebe6]">
+                  These insights reflect AI-detected language patterns across your check-ins and conversations — they are helpful wellness signals, not medical diagnoses.
+                </p>
+              </div>
+
+              <div className="lg:col-span-5 bg-white rounded-3xl p-6 border border-[#e5ebe6] shadow-xs card-interactive space-y-4">
+                <div className="border-b border-slate-100 pb-3">
+                  <h4 className="text-sm font-bold text-[#1B4332]">Historical Snapshot Comparison</h4>
+                  <p className="text-[11px] text-slate-500">Previous wellness rankings recorded over time</p>
+                </div>
+
+                {rankingHistory.length === 0 ? (
+                  <p className="text-xs text-slate-500 py-8 text-center">
+                    No previous snapshots saved yet. Refresh Final Ranking after future sessions to track shifts.
+                  </p>
+                ) : (
+                  <div className="space-y-2.5 max-h-56 overflow-y-auto pr-1">
+                    {rankingHistory.map((item, idx) => (
+                      <div
+                        key={item.id || idx}
+                        className="p-3 rounded-2xl bg-[#f8faf8] border border-[#e5ebe6] flex items-center justify-between gap-2 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <p className="font-bold text-[#1B4332] truncate">{item.support_category}</p>
+                          <p className="text-[10px] text-slate-500">
+                            {new Date(item.created_at).toLocaleDateString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                          </p>
+                        </div>
+                        <span className="px-2.5 py-1 rounded-xl bg-white border border-[#d8e8dc] font-bold text-[#2D6A4F] shrink-0">
+                          WHO-5: {item.who5_percentage ?? '--'}%
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })()}
 
         {/* Recent Reflection Timeline */}
         <div className="bg-white rounded-3xl p-6 border border-[#e5ebe6] shadow-xs space-y-4">

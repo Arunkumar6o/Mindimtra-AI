@@ -370,6 +370,57 @@ export async function getJournalEntriesFromDb(userId: string): Promise<JournalEn
   return [];
 }
 
+export async function updateJournalEntryInDb(
+  userId: string,
+  entryId: string,
+  updates: {
+    title?: string;
+    content?: string;
+    detected_emotion?: string;
+    tags?: string[];
+  }
+): Promise<JournalEntryRecord | null> {
+  const uid = await resolveAuthenticatedUid(userId);
+  if (!uid) return null;
+
+  const { data, error } = await supabase
+    .from('journal_entries')
+    .update({
+      ...(updates.title !== undefined ? { title: updates.title.trim() || 'Reflection' } : {}),
+      ...(updates.content !== undefined ? { content: updates.content.trim() } : {}),
+      ...(updates.detected_emotion !== undefined ? { detected_emotion: updates.detected_emotion } : {}),
+      ...(updates.tags !== undefined ? { tags: updates.tags } : {}),
+      updated_at: new Date().toISOString()
+    })
+    .eq('id', entryId)
+    .eq('user_id', uid)
+    .select('*')
+    .maybeSingle();
+
+  if (error) {
+    console.warn('Journal update notice:', error.message);
+    return null;
+  }
+  return (data as JournalEntryRecord) || null;
+}
+
+export async function deleteJournalEntryInDb(userId: string, entryId: string): Promise<boolean> {
+  const uid = await resolveAuthenticatedUid(userId);
+  if (!uid) return false;
+
+  const { error } = await supabase
+    .from('journal_entries')
+    .delete()
+    .eq('id', entryId)
+    .eq('user_id', uid);
+
+  if (error) {
+    console.warn('Journal delete notice:', error.message);
+    return false;
+  }
+  return true;
+}
+
 // =============================================================
 // 4. WELLNESS GOALS & HABITS (public.wellness_goals)
 // =============================================================
@@ -514,6 +565,105 @@ export async function addCustomWellnessGoal(
 // 5. APPOINTMENTS & SANCTUARY CALENDAR (public.appointments)
 // =============================================================
 
+function isMissingAppointmentsTableError(err: { code?: string; message?: string } | null | undefined): boolean {
+  if (!err) return false;
+  const msg = (err.message || '').toLowerCase();
+  return (
+    err.code === 'PGRST205' ||
+    msg.includes('could not find the table') ||
+    msg.includes('appointments') && msg.includes('schema cache')
+  );
+}
+
+async function getFallbackAppointments(uid: string): Promise<AppointmentRecord[]> {
+  const { data: latestAssess } = await supabase
+    .from('user_assessments')
+    .select('id, custom_responses')
+    .eq('user_id', uid)
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  const stored = (latestAssess?.custom_responses as Record<string, any> | undefined)?.bookedAppointments;
+  return Array.isArray(stored) ? (stored as AppointmentRecord[]) : [];
+}
+
+async function saveFallbackAppointment(
+  uid: string,
+  newRecord: AppointmentRecord
+): Promise<AppointmentRecord[]> {
+  const { data: latestAssess, error: selErr } = await supabase
+    .from('user_assessments')
+    .select('id, custom_responses')
+    .eq('user_id', uid)
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (selErr || !latestAssess?.id) {
+    throw new Error('Could not find an active user assessment record or appointments table.');
+  }
+
+  const currentCustom = (latestAssess.custom_responses as Record<string, any>) || {};
+  const existingList = Array.isArray(currentCustom.bookedAppointments)
+    ? (currentCustom.bookedAppointments as AppointmentRecord[])
+    : [];
+  const nextList = [newRecord, ...existingList];
+
+  const { error: updErr } = await supabase
+    .from('user_assessments')
+    .update({
+      custom_responses: {
+        ...currentCustom,
+        bookedAppointments: nextList
+      }
+    })
+    .eq('id', latestAssess.id)
+    .eq('user_id', uid);
+
+  if (updErr) {
+    throw new Error(updErr.message || 'Could not persist booking record.');
+  }
+  return nextList;
+}
+
+async function deleteFallbackAppointment(
+  uid: string,
+  appointmentId: string
+): Promise<AppointmentRecord[]> {
+  const { data: latestAssess, error: selErr } = await supabase
+    .from('user_assessments')
+    .select('id, custom_responses')
+    .eq('user_id', uid)
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (selErr || !latestAssess?.id) return [];
+
+  const currentCustom = (latestAssess.custom_responses as Record<string, any>) || {};
+  const existingList = Array.isArray(currentCustom.bookedAppointments)
+    ? (currentCustom.bookedAppointments as AppointmentRecord[])
+    : [];
+  const nextList = existingList.filter((a) => a.id !== appointmentId);
+
+  const { error: updErr } = await supabase
+    .from('user_assessments')
+    .update({
+      custom_responses: {
+        ...currentCustom,
+        bookedAppointments: nextList
+      }
+    })
+    .eq('id', latestAssess.id)
+    .eq('user_id', uid);
+
+  if (updErr) {
+    throw new Error(updErr.message || 'Could not cancel booking record.');
+  }
+  return nextList;
+}
+
 export async function getAppointments(userId: string): Promise<AppointmentRecord[]> {
   const uid = await resolveAuthenticatedUid(userId);
   if (!uid) return [];
@@ -527,6 +677,9 @@ export async function getAppointments(userId: string): Promise<AppointmentRecord
 
     if (!error && data) {
       return data as AppointmentRecord[];
+    }
+    if (isMissingAppointmentsTableError(error)) {
+      return await getFallbackAppointments(uid);
     }
   } catch (e) {
     console.warn('Supabase appointments query notice:', e);
@@ -550,20 +703,39 @@ export async function bookNewAppointment(
   const uid = await resolveAuthenticatedUid(userId);
   if (!uid) return [];
 
-  await supabase.from('appointments').insert([
-    {
-      user_id: uid,
-      title: appointment.title.trim(),
-      provider_name: appointment.providerName.trim(),
-      provider_role: appointment.providerRole.trim(),
-      appointment_date: appointment.date,
-      appointment_time: appointment.time,
-      type: appointment.type,
-      status: 'confirmed',
-      notes: appointment.notes || '',
-      meeting_link: 'https://meet.mindmitra.ai/session-join'
+  const payload = {
+    user_id: uid,
+    title: appointment.title.trim(),
+    provider_name: appointment.providerName.trim(),
+    provider_role: appointment.providerRole.trim(),
+    appointment_date: appointment.date,
+    appointment_time: appointment.time,
+    type: appointment.type,
+    status: 'confirmed' as const,
+    notes: appointment.notes || '',
+    meeting_link: 'https://meet.mindmitra.ai/session-join'
+  };
+
+  const { error } = await supabase.from('appointments').insert([payload]);
+
+  if (error) {
+    if (isMissingAppointmentsTableError(error)) {
+      const localRecord: AppointmentRecord = {
+        id: crypto.randomUUID ? crypto.randomUUID() : `apt_${Date.now()}`,
+        title: payload.title,
+        provider_name: payload.provider_name,
+        provider_role: payload.provider_role,
+        appointment_date: payload.appointment_date,
+        appointment_time: payload.appointment_time,
+        type: payload.type,
+        status: 'confirmed',
+        notes: payload.notes,
+        meeting_link: payload.meeting_link
+      };
+      return await saveFallbackAppointment(uid, localRecord);
     }
-  ]);
+    throw new Error(error.message || 'Could not save appointment.');
+  }
 
   return getAppointments(uid);
 }
@@ -575,11 +747,18 @@ export async function cancelAppointment(
   const uid = await resolveAuthenticatedUid(userId);
   if (!uid) return [];
 
-  await supabase
+  const { error } = await supabase
     .from('appointments')
     .delete()
     .eq('id', appointmentId)
     .eq('user_id', uid);
+
+  if (error) {
+    if (isMissingAppointmentsTableError(error)) {
+      return await deleteFallbackAppointment(uid, appointmentId);
+    }
+    throw new Error(error.message || 'Could not cancel appointment.');
+  }
 
   return getAppointments(uid);
 }
@@ -742,4 +921,157 @@ export async function saveUserPreferencesToDb(
   }
 
   return updated;
+}
+
+export interface ExtendedPreferences {
+  voiceRate: number;
+  autoSpeakVoiceMode: boolean;
+  reminderActivities: boolean;
+  reminderJournal: boolean;
+  reminderWeeklyReport: boolean;
+  reminderGoals: boolean;
+}
+
+const DEFAULT_EXTENDED_PREFS: ExtendedPreferences = {
+  voiceRate: 1.0,
+  autoSpeakVoiceMode: true,
+  reminderActivities: true,
+  reminderJournal: true,
+  reminderWeeklyReport: true,
+  reminderGoals: true
+};
+
+export async function getExtendedPreferences(userId: string): Promise<ExtendedPreferences> {
+  const uid = await resolveAuthenticatedUid(userId);
+  if (!uid) return DEFAULT_EXTENDED_PREFS;
+  try {
+    const { data } = await supabase
+      .from('user_assessments')
+      .select('custom_responses')
+      .eq('user_id', uid)
+      .order('completed_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    const ext = (data?.custom_responses as Record<string, any> | null)?.extendedPrefs;
+    if (ext && typeof ext === 'object') {
+      return { ...DEFAULT_EXTENDED_PREFS, ...ext };
+    }
+  } catch {
+    // Fallback cleanly
+  }
+  return DEFAULT_EXTENDED_PREFS;
+}
+
+export async function saveExtendedPreferences(
+  userId: string,
+  partial: Partial<ExtendedPreferences>
+): Promise<ExtendedPreferences> {
+  const uid = await resolveAuthenticatedUid(userId);
+  const current = await getExtendedPreferences(userId);
+  const updated = { ...current, ...partial };
+  if (!uid) return updated;
+
+  try {
+    const { data: existing } = await supabase
+      .from('user_assessments')
+      .select('id, custom_responses')
+      .eq('user_id', uid)
+      .order('completed_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (existing?.id) {
+      const mergedCustom = {
+        ...((existing.custom_responses as Record<string, any>) || {}),
+        extendedPrefs: updated
+      };
+      await supabase
+        .from('user_assessments')
+        .update({ custom_responses: mergedCustom })
+        .eq('id', existing.id)
+        .eq('user_id', uid);
+    }
+  } catch {
+    // Non-fatal
+  }
+  return updated;
+}
+
+export async function updateProfileNameInDb(userId: string, fullName: string): Promise<boolean> {
+  const uid = await resolveAuthenticatedUid(userId);
+  const cleanName = fullName.trim();
+  if (!uid || !cleanName) return false;
+  try {
+    await Promise.all([
+      supabase.from('profiles').update({ full_name: cleanName }).eq('id', uid),
+      supabase.auth.updateUser({ data: { full_name: cleanName } })
+    ]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function formatLocalYmd(dt: Date): string {
+  const y = dt.getFullYear();
+  const m = String(dt.getMonth() + 1).padStart(2, '0');
+  const d = String(dt.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+/**
+ * Record today's real authenticated visit date cleanly inside user_assessments.custom_responses.loginDates
+ * and merge with auth last_sign_in_at so real-time daily login streaks stay accurate across devices.
+ */
+export async function recordAndGetLoginDates(userId: string): Promise<string[]> {
+  const uid = await resolveAuthenticatedUid(userId);
+  const todayStr = formatLocalYmd(new Date());
+  const dateSet = new Set<string>([todayStr]);
+
+  if (!uid) return Array.from(dateSet);
+
+  try {
+    const [{ data: userAuth }, { data: existing }] = await Promise.all([
+      supabase.auth.getUser(),
+      supabase
+        .from('user_assessments')
+        .select('id, custom_responses')
+        .eq('user_id', uid)
+        .order('completed_at', { ascending: false })
+        .limit(1)
+        .maybeSingle()
+    ]);
+
+    if (userAuth?.user?.last_sign_in_at) {
+      const signInDate = new Date(userAuth.user.last_sign_in_at);
+      if (!Number.isNaN(signInDate.getTime())) {
+        dateSet.add(formatLocalYmd(signInDate));
+      }
+    }
+
+    const storedDates = (existing?.custom_responses as Record<string, any> | null)?.loginDates;
+    if (Array.isArray(storedDates)) {
+      storedDates.forEach((d) => {
+        if (typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d)) {
+          dateSet.add(d);
+        }
+      });
+    }
+
+    const mergedDates = Array.from(dateSet).sort().slice(-120);
+    if (existing?.id && (!Array.isArray(storedDates) || !storedDates.includes(todayStr))) {
+      const mergedCustom = {
+        ...((existing.custom_responses as Record<string, any>) || {}),
+        loginDates: mergedDates
+      };
+      await supabase
+        .from('user_assessments')
+        .update({ custom_responses: mergedCustom })
+        .eq('id', existing.id)
+        .eq('user_id', uid);
+    }
+
+    return mergedDates;
+  } catch {
+    return Array.from(dateSet);
+  }
 }

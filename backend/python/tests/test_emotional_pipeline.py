@@ -468,6 +468,8 @@ class MindMitraPipelineTests(unittest.TestCase):
         ), patch.object(
             chat_route, "load_user_assessment_context", return_value={"has_assessment": True, "summary_lines": ["- WHO-5 Well-being Index: 60%"]}
         ), patch.object(
+            chat_route, "get_user_ai_memory", return_value={"enabled": True, "items": [{"id": "m1", "category": "goal", "content": "Sleep before 11 PM"}]}
+        ), patch.object(
             chat_route, "save_encrypted_message", side_effect=fake_save_message
         ), patch.object(
             chat_route, "schedule_background_message_analysis", side_effect=fake_schedule
@@ -506,6 +508,8 @@ class MindMitraPipelineTests(unittest.TestCase):
         ), patch.object(
             chat_route, "load_user_assessment_context", return_value={"has_assessment": False}
         ), patch.object(
+            chat_route, "get_user_ai_memory", return_value={"enabled": False, "items": []}
+        ), patch.object(
             chat_route, "save_encrypted_message", side_effect=lambda *a, **kw: saved_calls_err.append(a)
         ), patch.object(
             chat_route,
@@ -522,6 +526,101 @@ class MindMitraPipelineTests(unittest.TestCase):
         self.assertFalse(err_body["success"])
         self.assertEqual(err_body["error_code"], "gemini_api_key_invalid")
         self.assertEqual(len(saved_calls_err), 0)
+
+    def test_08_conversations_memory_and_regenerate_routes(self):
+        import routes.chat as chat_route
+
+        fake_user = {"id": "00000000-0000-0000-0000-000000000001", "email": "u@example.com", "name": "Alex"}
+
+        # Conversations list, create, rename, delete
+        with patch("middleware.auth.verify_user_jwt", return_value=fake_user), patch.object(
+            chat_route,
+            "list_user_conversations",
+            return_value=[{"id": "c-1", "title": "Evening Check-In", "status": "active"}],
+        ), patch.object(
+            chat_route,
+            "create_conversation_thread",
+            return_value={"id": "c-2", "title": "New Reflection Session", "status": "active"},
+        ), patch.object(
+            chat_route,
+            "rename_conversation_thread",
+            return_value={"id": "c-1", "title": "Renamed Session", "status": "active"},
+        ), patch.object(
+            chat_route, "delete_conversation_thread", return_value=None
+        ):
+            r_list = self.client.get("/api/chat/conversations", headers={"Authorization": "Bearer test-jwt"})
+            self.assertEqual(r_list.status_code, 200)
+            self.assertEqual(len(r_list.get_json()["conversations"]), 1)
+
+            r_create = self.client.post(
+                "/api/chat/conversations",
+                headers={"Authorization": "Bearer test-jwt"},
+                json={"title": "New Reflection Session"},
+            )
+            self.assertEqual(r_create.status_code, 201)
+            self.assertEqual(r_create.get_json()["conversation"]["id"], "c-2")
+
+            r_patch = self.client.patch(
+                "/api/chat/conversations/c-1",
+                headers={"Authorization": "Bearer test-jwt"},
+                json={"title": "Renamed Session"},
+            )
+            self.assertEqual(r_patch.status_code, 200)
+            self.assertEqual(r_patch.get_json()["conversation"]["title"], "Renamed Session")
+
+            r_del = self.client.delete(
+                "/api/chat/conversations/c-1",
+                headers={"Authorization": "Bearer test-jwt"},
+            )
+            self.assertEqual(r_del.status_code, 200)
+            self.assertTrue(r_del.get_json()["deleted"])
+
+        # AI memory get & save
+        with patch("middleware.auth.verify_user_jwt", return_value=fake_user), patch.object(
+            chat_route,
+            "get_user_ai_memory",
+            return_value={"enabled": True, "items": [{"id": "m1", "category": "goal", "content": "Calm nights"}]},
+        ), patch.object(
+            chat_route,
+            "save_user_ai_memory",
+            return_value={"enabled": False, "items": []},
+        ):
+            r_get_mem = self.client.get("/api/chat/memory", headers={"Authorization": "Bearer test-jwt"})
+            self.assertEqual(r_get_mem.status_code, 200)
+            self.assertTrue(r_get_mem.get_json()["enabled"])
+
+            r_put_mem = self.client.put(
+                "/api/chat/memory",
+                headers={"Authorization": "Bearer test-jwt"},
+                json={"enabled": False, "items": []},
+            )
+            self.assertEqual(r_put_mem.status_code, 200)
+            self.assertFalse(r_put_mem.get_json()["enabled"])
+
+        # Regenerate does not re-persist duplicate user message
+        saved_roles = []
+        with patch("middleware.auth.verify_user_jwt", return_value=fake_user), patch.object(
+            chat_route, "load_recent_conversation_context", return_value=[]
+        ), patch.object(
+            chat_route, "load_user_assessment_context", return_value={"has_assessment": False}
+        ), patch.object(
+            chat_route, "get_user_ai_memory", return_value={"enabled": True, "items": []}
+        ), patch.object(
+            chat_route,
+            "generate_companion_reply",
+            return_value={"response": "Fresh alternative perspective.", "suggested_actions": [], "model_used": "gemini-2.5-flash"},
+        ), patch.object(
+            chat_route,
+            "save_encrypted_message",
+            side_effect=lambda **kw: saved_roles.append(kw["role"]) or {"message_row": {"id": "msg-bot-regen"}, "scrubbed_text": "", "pii_protected": False, "pii_entities": []},
+        ):
+            r_regen = self.client.post(
+                "/api/chat/respond",
+                headers={"Authorization": "Bearer test-jwt"},
+                json={"message": "Help me unwind", "conversation_id": "conv-shared-123", "regenerate": True},
+            )
+            self.assertEqual(r_regen.status_code, 200)
+            self.assertEqual(saved_roles, ["assistant"])
 
 
 if __name__ == "__main__":

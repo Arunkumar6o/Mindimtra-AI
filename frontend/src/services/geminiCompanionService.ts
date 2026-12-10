@@ -62,17 +62,24 @@ export function sanitizeClientPII(text: string): {
 
 export async function sendCompanionMessage(
   userMessage: string,
-  options?: { style?: string; conversationId?: string; inputMode?: 'text' | 'voice' }
+  options?: {
+    style?: string;
+    conversationId?: string;
+    inputMode?: 'text' | 'voice';
+    regenerate?: boolean;
+  }
 ): Promise<CompanionResponse> {
   const style = options?.style || 'empathetic';
   const inputMode = options?.inputMode || 'text';
+  const regenerate = Boolean(options?.regenerate);
   const { sanitized, wasSanitized } = sanitizeClientPII(userMessage);
 
   const data = await sendChatMessageViaBackend(
     userMessage,
     style,
     options?.conversationId,
-    inputMode
+    inputMode,
+    regenerate
   );
 
   if (!data?.response || !data.response.trim()) {

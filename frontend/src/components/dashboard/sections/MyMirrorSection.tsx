@@ -16,15 +16,28 @@ import {
   Activity,
   X,
   Loader2,
-  Timer
+  Timer,
+  Pencil,
+  Trash2
 } from 'lucide-react';
 import {
   saveJournalEntryToDb,
   getJournalEntriesFromDb,
+  updateJournalEntryInDb,
+  deleteJournalEntryInDb,
   saveActivityLogToDb,
   type JournalEntryRecord
 } from '../../../services/sanctuaryDbService';
 import { analyzeEmotionViaBackend } from '../../../services/emotionalAnalysisApi';
+
+const JOURNAL_MOODS = [
+  'Calm / Centered',
+  'Grateful',
+  'Hopeful',
+  'Reflective',
+  'Stressed',
+  'Tired / Overwhelmed'
+];
 
 export type MirrorTab = 'journal' | 'grounding' | 'pmr';
 
@@ -114,12 +127,21 @@ export const MyMirrorSection: React.FC<MyMirrorSectionProps> = ({
   const [title, setTitle] = useState<string>('');
   const [content, setContent] = useState<string>('');
   const [selectedPrompt, setSelectedPrompt] = useState<string>(INSPIRATION_PROMPTS[0]);
+  const [selectedMoodTag, setSelectedMoodTag] = useState<string>('Calm / Centered');
   const [tagInput, setTagInput] = useState<string>('Reflections');
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [journalHistory, setJournalHistory] = useState<JournalEntryRecord[]>([]);
   const [isLoadingJournal, setIsLoadingJournal] = useState<boolean>(true);
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [dateFilter, setDateFilter] = useState<string>('');
   const [expandedEntry, setExpandedEntry] = useState<JournalEntryRecord | null>(null);
+  const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
+  const [entryAiSummary, setEntryAiSummary] = useState<{
+    emotion: string;
+    confidence: number;
+    note: string;
+  } | null>(null);
+  const [isAnalyzingEntry, setIsAnalyzingEntry] = useState<boolean>(false);
 
   // Voiceover / Speech-to-Text State
   const [isListening, setIsListening] = useState<boolean>(false);
@@ -242,24 +264,34 @@ export const MyMirrorSection: React.FC<MyMirrorSectionProps> = ({
     if (!content.trim() || isSaving) return;
 
     setIsSaving(true);
-    let detectedEmotion = 'Calmness / Equilibrium';
-    try {
-      const res = await analyzeEmotionViaBackend(content);
-      detectedEmotion = res.primary_emotion;
-    } catch {
-      // Proceed with default emotion label
-    }
-
     const tags = tagInput
       .split(',')
       .map((t) => t.trim())
       .filter(Boolean);
 
+    if (editingEntryId) {
+      const updated = await updateJournalEntryInDb(userId, editingEntryId, {
+        title: title || 'Thoughtful Reflection',
+        content,
+        detected_emotion: selectedMoodTag,
+        tags: tags.length > 0 ? tags : ['Mindful']
+      });
+      if (updated) {
+        setJournalHistory((prev) => prev.map((j) => (j.id === editingEntryId ? updated : j)));
+      }
+      setEditingEntryId(null);
+      setTitle('');
+      setContent('');
+      setIsSaving(false);
+      showToast('Reflection entry updated.');
+      return;
+    }
+
     const saved = await saveJournalEntryToDb(userId, {
       title: title || 'Thoughtful Reflection',
       content,
       promptUsed: selectedPrompt,
-      detectedEmotion,
+      detectedEmotion: selectedMoodTag,
       tags: tags.length > 0 ? tags : ['Mindful']
     });
 
@@ -267,7 +299,53 @@ export const MyMirrorSection: React.FC<MyMirrorSectionProps> = ({
     setTitle('');
     setContent('');
     setIsSaving(false);
-    showToast('Reflection saved securely to your private MY MIRROR journal!');
+    showToast('Reflection saved privately in MY MIRROR.');
+  };
+
+  const handleStartEditEntry = (entry: JournalEntryRecord) => {
+    setEditingEntryId(entry.id);
+    setTitle(entry.title);
+    setContent(entry.content);
+    setSelectedMoodTag(entry.detected_emotion || 'Calm / Centered');
+    setTagInput((entry.tags || ['Reflections']).join(', '));
+    setExpandedEntry(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleDeleteEntry = async (entryId: string) => {
+    if (!window.confirm('Delete this journal entry permanently?')) return;
+    await deleteJournalEntryInDb(userId, entryId);
+    setJournalHistory((prev) => prev.filter((j) => j.id !== entryId));
+    if (expandedEntry?.id === entryId) setExpandedEntry(null);
+    if (editingEntryId === entryId) {
+      setEditingEntryId(null);
+      setTitle('');
+      setContent('');
+    }
+    showToast('Journal entry deleted.');
+  };
+
+  const handleRequestEntrySummary = async (entry: JournalEntryRecord) => {
+    setIsAnalyzingEntry(true);
+    setEntryAiSummary(null);
+    try {
+      const res = await analyzeEmotionViaBackend(entry.content);
+      const rawConf = Number(res.confidence ?? 0.7);
+      const topConfidence = rawConf > 1 ? Math.round(rawConf) : Math.round(rawConf * 100);
+      setEntryAiSummary({
+        emotion: res.primary_emotion,
+        confidence: topConfidence,
+        note: `Based solely on your requested check, the primary tone expressed here reads as "${res.primary_emotion}".`
+      });
+    } catch {
+      setEntryAiSummary({
+        emotion: entry.detected_emotion || 'Reflective',
+        confidence: 0,
+        note: 'Summary service is currently offline; your private journal remains safely saved.'
+      });
+    } finally {
+      setIsAnalyzingEntry(false);
+    }
   };
 
   const handleFinishGrounding = async () => {
@@ -314,14 +392,17 @@ export const MyMirrorSection: React.FC<MyMirrorSectionProps> = ({
 
   const filteredHistory = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return journalHistory;
-    return journalHistory.filter(
-      (j) =>
+    return journalHistory.filter((j) => {
+      const matchesDate = !dateFilter || j.created_at?.slice(0, 10) === dateFilter;
+      if (!matchesDate) return false;
+      if (!q) return true;
+      return (
         j.title.toLowerCase().includes(q) ||
         j.content.toLowerCase().includes(q) ||
         j.tags.some((tg) => tg.toLowerCase().includes(q))
-    );
-  }, [journalHistory, searchQuery]);
+      );
+    });
+  }, [journalHistory, searchQuery, dateFilter]);
 
   return (
     <div className="space-y-6 animate-fadeIn max-w-6xl mx-auto">
@@ -482,6 +563,28 @@ export const MyMirrorSection: React.FC<MyMirrorSectionProps> = ({
                 />
               </div>
 
+              <div className="space-y-2">
+                <label className="block text-xs font-bold text-slate-700">
+                  How do you feel right now? (Optional mood tag)
+                </label>
+                <div className="flex flex-wrap gap-1.5">
+                  {JOURNAL_MOODS.map((mood) => (
+                    <button
+                      key={mood}
+                      type="button"
+                      onClick={() => setSelectedMoodTag(mood)}
+                      className={`px-3 py-1 rounded-full text-[11px] font-semibold border transition-all cursor-pointer ${
+                        selectedMoodTag === mood
+                          ? 'bg-[#2D6A4F] text-white border-[#2D6A4F]'
+                          : 'bg-[#fafcfb] text-slate-600 border-[#e5ebe6] hover:border-[#2D6A4F]/40'
+                      }`}
+                    >
+                      {mood}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
                 <div className="flex-1">
                   <label className="block text-xs font-bold text-slate-700 mb-1">
@@ -496,10 +599,24 @@ export const MyMirrorSection: React.FC<MyMirrorSectionProps> = ({
                   />
                 </div>
 
+                {editingEntryId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingEntryId(null);
+                      setTitle('');
+                      setContent('');
+                    }}
+                    className="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs cursor-pointer shrink-0"
+                  >
+                    Cancel Edit
+                  </button>
+                )}
+
                 <button
                   type="submit"
                   disabled={isSaving || !content.trim()}
-                  className="px-6 py-2.5 rounded-xl bg-[#2D6A4F] hover:bg-[#1B4332] text-white font-bold text-xs shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 shrink-0"
+                  className="px-6 py-2.5 rounded-xl bg-[#2D6A4F] hover:bg-[#1B4332] text-white font-bold text-xs shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 shrink-0 btn-press"
                 >
                   {isSaving ? (
                     <>
@@ -508,7 +625,7 @@ export const MyMirrorSection: React.FC<MyMirrorSectionProps> = ({
                     </>
                   ) : (
                     <>
-                      <span>Save Reflection</span>
+                      <span>{editingEntryId ? 'Update Reflection' : 'Save Reflection'}</span>
                       <CheckCircle2 className="w-4 h-4" />
                     </>
                   )}
@@ -529,24 +646,33 @@ export const MyMirrorSection: React.FC<MyMirrorSectionProps> = ({
               </span>
             </div>
 
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <div className="flex gap-2">
+              <div className="relative flex-1">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search title, text, or tags..."
+                  className="w-full pl-9 pr-8 py-2 rounded-xl bg-[#fafcfb] border border-[#e5ebe6] text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-[#2D6A4F]"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
               <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search title, text, or tags..."
-                className="w-full pl-9 pr-8 py-2 rounded-xl bg-[#fafcfb] border border-[#e5ebe6] text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-[#2D6A4F]"
+                type="date"
+                value={dateFilter}
+                onChange={(e) => setDateFilter(e.target.value)}
+                aria-label="Filter journal entries by date"
+                className="px-2.5 py-2 rounded-xl bg-[#fafcfb] border border-[#e5ebe6] text-[11px] text-slate-700 focus:outline-none focus:border-[#2D6A4F]"
               />
-              {searchQuery && (
-                <button
-                  type="button"
-                  onClick={() => setSearchQuery('')}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
             </div>
 
             {isLoadingJournal ? (
@@ -873,6 +999,50 @@ export const MyMirrorSection: React.FC<MyMirrorSectionProps> = ({
                   #{tg}
                 </span>
               ))}
+            </div>
+
+            {entryAiSummary && (
+              <div className="p-3.5 rounded-2xl bg-[#E8F5E9]/70 border border-[#d8e8dc] text-xs space-y-1 animate-fadeIn">
+                <div className="font-bold text-[#1B4332] flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5 text-[#2D6A4F]" />
+                  <span>
+                    Reflection Signal: {entryAiSummary.emotion}
+                    {entryAiSummary.confidence > 0 ? ` (${entryAiSummary.confidence}%)` : ''}
+                  </span>
+                </div>
+                <p className="text-[11px] text-[#557B69]">{entryAiSummary.note}</p>
+              </div>
+            )}
+
+            <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => void handleRequestEntrySummary(expandedEntry)}
+                disabled={isAnalyzingEntry}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#E8F5E9] hover:bg-[#D8F3DC] border border-[#d8e8dc] text-[#2D6A4F] text-xs font-bold cursor-pointer disabled:opacity-50"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>{isAnalyzingEntry ? 'Summarizing...' : 'Request AI Summary'}</span>
+              </button>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleStartEditEntry(expandedEntry)}
+                  className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-white hover:bg-slate-50 border border-[#e5ebe6] text-slate-700 text-xs font-bold cursor-pointer"
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                  <span>Edit</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleDeleteEntry(expandedEntry.id)}
+                  className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-white hover:bg-rose-50 border border-rose-200 text-rose-600 text-xs font-bold cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Delete</span>
+                </button>
+              </div>
             </div>
           </div>
         </div>

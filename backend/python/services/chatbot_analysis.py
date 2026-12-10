@@ -91,6 +91,155 @@ def get_or_create_active_conversation(user_id: str, user_token: str) -> str:
     return created[0]["id"]
 
 
+def list_user_conversations(user_id: str, user_token: str) -> List[Dict[str, Any]]:
+    """List non-deleted companion conversations ordered by latest activity under RLS."""
+    rows = rest_select(
+        "conversations",
+        user_token,
+        filters={"user_id": f"eq.{user_id}", "status": "neq.deleted"},
+        select="id,title,status,created_at,updated_at",
+        order="updated_at.desc",
+        limit=30,
+    )
+    return rows
+
+
+def create_conversation_thread(
+    user_id: str,
+    user_token: str,
+    title: str = "New Reflection Session",
+) -> Dict[str, Any]:
+    clean_title = (title or "New Reflection Session").strip()[:140] or "New Reflection Session"
+    created = rest_insert(
+        "conversations",
+        user_token,
+        {
+            "user_id": user_id,
+            "title": clean_title,
+            "status": "active",
+        },
+    )
+    if not created:
+        raise RuntimeError("Could not create new conversation thread.")
+    return created[0]
+
+
+def rename_conversation_thread(
+    user_id: str,
+    user_token: str,
+    conversation_id: str,
+    title: str,
+) -> Dict[str, Any]:
+    clean_title = (title or "").strip()[:140]
+    if not clean_title:
+        raise ValueError("Conversation title cannot be empty.")
+    updated = rest_patch(
+        "conversations",
+        user_token,
+        filters={"id": f"eq.{conversation_id}", "user_id": f"eq.{user_id}"},
+        values={"title": clean_title, "updated_at": datetime.now(timezone.utc).isoformat()},
+    )
+    if not updated:
+        raise ValueError("Conversation not found.")
+    return updated[0]
+
+
+def delete_conversation_thread(
+    user_id: str,
+    user_token: str,
+    conversation_id: str,
+) -> None:
+    """Delete one conversation and its associated messages/analyses cleanly under RLS."""
+    for tbl in ("message_emotion_analyses", "conversation_emotion_analyses", "messages"):
+        try:
+            rest_delete(
+                tbl,
+                user_token,
+                filters={"user_id": f"eq.{user_id}", "conversation_id": f"eq.{conversation_id}"},
+            )
+        except SupabaseError as exc:
+            if not exc.is_missing_table:
+                raise
+    rest_delete(
+        "conversations",
+        user_token,
+        filters={"id": f"eq.{conversation_id}", "user_id": f"eq.{user_id}"},
+    )
+
+
+def get_user_ai_memory(user_id: str, user_token: str) -> Dict[str, Any]:
+    """
+    Read user-approved personalization memories (goals, preferred activities, communication style,
+    approved topics — never temporary emotional states) from user_assessments.custom_responses.
+    """
+    rows = rest_select(
+        "user_assessments",
+        user_token,
+        filters={"user_id": f"eq.{user_id}"},
+        select="id,custom_responses",
+        order="created_at.desc",
+        limit=1,
+    )
+    if not rows:
+        return {"enabled": True, "items": []}
+
+    custom = rows[0].get("custom_responses") or {}
+    mem = custom.get("aiMemory") if isinstance(custom, dict) else None
+    if not isinstance(mem, dict):
+        return {"enabled": True, "items": []}
+
+    items = mem.get("items") if isinstance(mem.get("items"), list) else []
+    return {
+        "enabled": bool(mem.get("enabled", True)),
+        "items": items,
+    }
+
+
+def save_user_ai_memory(
+    user_id: str,
+    user_token: str,
+    enabled: bool,
+    items: List[Dict[str, Any]],
+) -> Dict[str, Any]:
+    rows = rest_select(
+        "user_assessments",
+        user_token,
+        filters={"user_id": f"eq.{user_id}"},
+        select="id,custom_responses",
+        order="created_at.desc",
+        limit=1,
+    )
+    sanitized_items = []
+    for it in items[:25]:
+        if not isinstance(it, dict):
+            continue
+        text = str(it.get("content") or "").strip()[:240]
+        if not text:
+            continue
+        cat = str(it.get("category") or "goal").lower()
+        if cat not in ("goal", "activity", "preference", "topic"):
+            cat = "goal"
+        sanitized_items.append({
+            "id": str(it.get("id") or f"mem_{len(sanitized_items)+1}"),
+            "category": cat,
+            "content": sanitize_pii(text)["sanitized"],
+            "updated_at": str(it.get("updated_at") or datetime.now(timezone.utc).isoformat()),
+        })
+
+    payload = {"enabled": bool(enabled), "items": sanitized_items}
+    if rows:
+        assess_id = rows[0]["id"]
+        custom = dict(rows[0].get("custom_responses") or {})
+        custom["aiMemory"] = payload
+        rest_patch(
+            "user_assessments",
+            user_token,
+            filters={"id": f"eq.{assess_id}", "user_id": f"eq.{user_id}"},
+            values={"custom_responses": custom},
+        )
+    return payload
+
+
 def load_user_assessment_context(user_id: str, user_token: str) -> Dict[str, Any]:
     """
     Fetch the authenticated user's latest wellness assessment & RoBERTa reflection profile
@@ -266,6 +415,7 @@ def generate_companion_reply(
     style: str = "empathetic",
     recent_context: Optional[List[Dict[str, str]]] = None,
     assessment_context: Optional[Dict[str, Any]] = None,
+    memory_items: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """
     Generate a genuine contextual conversational reply via Google Gemini using
@@ -295,6 +445,19 @@ def generate_companion_reply(
             + "\n".join(assessment_ctx["summary_lines"])
         )
 
+    memory_note = ""
+    if memory_items:
+        mem_lines = [
+            f"- [{m.get('category', 'note')}] {str(m.get('content', '')).strip()}"
+            for m in memory_items
+            if isinstance(m, dict) and str(m.get("content", "")).strip()
+        ]
+        if mem_lines:
+            memory_note = (
+                "\n\nUser-Approved Personalization Preferences & Goals (respect gently if relevant):\n"
+                + "\n".join(mem_lines[:10])
+            )
+
     system_instruction = (
         "You are MindMitra, a compassionate emotional well-being companion having a natural two-way conversation.\n"
         f"Tone guidance: {style_instruction}\n\n"
@@ -312,6 +475,7 @@ def generate_companion_reply(
         "8. Optional: on a final line only when helpful, include 2–3 short natural follow-up reply options formatted as:\n"
         "SUGGESTIONS: [Short reply 1 | Short reply 2]"
         f"{assessment_note}"
+        f"{memory_note}"
     )
 
     contents: List[Dict[str, Any]] = []
@@ -438,6 +602,15 @@ def save_encrypted_message(
 
     inserted = rest_insert("messages", user_token, row_payload)
     saved = inserted[0] if inserted else row_payload
+    try:
+        rest_patch(
+            "conversations",
+            user_token,
+            filters={"id": f"eq.{conversation_id}", "user_id": f"eq.{user_id}"},
+            values={"updated_at": datetime.now(timezone.utc).isoformat()},
+        )
+    except Exception:
+        pass
     return {
         "message_row": saved,
         "scrubbed_text": pii["sanitized"],

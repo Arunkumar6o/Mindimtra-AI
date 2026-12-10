@@ -24,7 +24,7 @@ export const HeroBanner: React.FC<HeroBannerProps> = ({
   return (
     <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-[#e3efe4] via-[#edf5ee] to-[#faedd9] border border-[#d8e8dc] p-7 sm:p-9 shadow-xs transition-all">
       {/* Decorative Scenic Hills SVG Illustration Background */}
-      <div className="absolute right-0 bottom-0 top-0 w-full md:w-1/2 pointer-events-none opacity-35 md:opacity-85 overflow-hidden flex items-end justify-end">
+      <div className="absolute right-0 bottom-0 top-0 w-full md:w-1/2 pointer-events-none opacity-35 md:opacity-85 overflow-hidden flex items-end justify-end animate-float-slow">
         <svg viewBox="0 0 500 250" className="w-full h-full object-cover">
           <circle cx="360" cy="110" r="45" fill="#FDE68A" opacity="0.85" />
           <path d="M150,250 Q280,110 500,250 Z" fill="#A7F3D0" opacity="0.4" />

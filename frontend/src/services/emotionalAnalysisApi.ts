@@ -244,7 +244,8 @@ export async function sendChatMessageViaBackend(
   message: string,
   style: string = 'empathetic',
   conversationId?: string,
-  inputMode: 'text' | 'voice' = 'text'
+  inputMode: 'text' | 'voice' = 'text',
+  regenerate: boolean = false
 ) {
   return apiFetch<{
     success: boolean;
@@ -263,7 +264,13 @@ export async function sendChatMessageViaBackend(
     fallback_reason?: string | null;
   }>('/api/chat/respond', {
     method: 'POST',
-    body: { message, style, conversation_id: conversationId, input_mode: inputMode }
+    body: {
+      message,
+      style,
+      conversation_id: conversationId,
+      input_mode: inputMode,
+      regenerate
+    }
   });
 }
 
@@ -346,4 +353,55 @@ export async function getFinalRankingHistoryViaBackend(limit = 15) {
     history: FinalRankingRecord[];
     pending_migrations?: string[];
   }>(`/api/analysis/final-ranking/history?limit=${limit}`);
+}
+
+export interface ConversationThread {
+  id: string;
+  title: string;
+  status: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export async function listConversationsViaBackend() {
+  return apiFetch<{ success: boolean; conversations: ConversationThread[] }>('/api/chat/conversations');
+}
+
+export async function createConversationViaBackend(title = 'New Reflection Session') {
+  return apiFetch<{ success: boolean; conversation: ConversationThread }>('/api/chat/conversations', {
+    method: 'POST',
+    body: { title }
+  });
+}
+
+export async function renameConversationViaBackend(conversationId: string, title: string) {
+  return apiFetch<{ success: boolean; conversation: ConversationThread }>(
+    `/api/chat/conversations/${encodeURIComponent(conversationId)}`,
+    { method: 'PATCH', body: { title } }
+  );
+}
+
+export async function deleteConversationViaBackend(conversationId: string) {
+  return apiFetch<{ success: boolean; deleted: boolean }>(
+    `/api/chat/conversations/${encodeURIComponent(conversationId)}`,
+    { method: 'DELETE' }
+  );
+}
+
+export interface AiMemoryItem {
+  id: string;
+  category: 'goal' | 'activity' | 'preference' | 'topic';
+  content: string;
+  updated_at?: string;
+}
+
+export async function getAiMemoryViaBackend() {
+  return apiFetch<{ success: boolean; enabled: boolean; items: AiMemoryItem[] }>('/api/chat/memory');
+}
+
+export async function saveAiMemoryViaBackend(enabled: boolean, items: AiMemoryItem[]) {
+  return apiFetch<{ success: boolean; enabled: boolean; items: AiMemoryItem[] }>('/api/chat/memory', {
+    method: 'PUT',
+    body: { enabled, items }
+  });
 }

@@ -86,7 +86,7 @@ export const MoodTrackerChart: React.FC<MoodTrackerChartProps> = ({
   const clampedTooltipPct = Math.max(18, Math.min(82, rawLeftPct));
 
   return (
-    <div className="bg-white rounded-3xl p-6 border border-[#e5ebe6] shadow-xs space-y-4 h-full flex flex-col justify-between">
+    <div className="bg-white rounded-3xl p-6 border border-[#e5ebe6] shadow-xs card-interactive space-y-4 h-full flex flex-col justify-between">
       {/* Header Bar */}
       <div className="flex items-center justify-between gap-2">
         <div>

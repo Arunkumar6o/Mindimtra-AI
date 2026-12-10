@@ -6,6 +6,7 @@ import {
   toggleGoalCompletion,
   type WellnessGoalRecord
 } from '../../services/sanctuaryDbService';
+import { useCountUp } from '../../hooks/useCountUp';
 
 interface TodayWellnessProps {
   userId?: string;
@@ -43,6 +44,7 @@ export const TodayWellness: React.FC<TodayWellnessProps> = ({
   const visibleGoals = goals.slice(0, 4);
   const completedCount = goals.filter((g) => g.completed_days.includes(todayStr)).length;
   const progressPercent = goals.length > 0 ? Math.round((completedCount / goals.length) * 100) : 0;
+  const animatedPercent = useCountUp(progressPercent, 650);
 
   const strokeWidth = 8;
   const radius = 36;
@@ -50,7 +52,7 @@ export const TodayWellness: React.FC<TodayWellnessProps> = ({
   const strokeDashoffset = circumference - (progressPercent / 100) * circumference;
 
   return (
-    <div className="bg-white rounded-3xl p-6 border border-[#e5ebe6] shadow-xs space-y-4 flex flex-col justify-between h-full">
+    <div className="bg-white rounded-3xl p-6 border border-[#e5ebe6] shadow-xs card-interactive space-y-4 flex flex-col justify-between h-full">
       <div className="flex items-start justify-between gap-2">
         <div>
           <h2 className="text-base font-bold text-[#1B4332]">
@@ -96,7 +98,7 @@ export const TodayWellness: React.FC<TodayWellnessProps> = ({
             />
           </svg>
           <div className="absolute text-center">
-            <span className="text-lg font-black text-[#1B4332]">{progressPercent}%</span>
+            <span className="text-lg font-black text-[#1B4332]">{animatedPercent}%</span>
             <span className="block text-[9px] font-bold text-slate-400 uppercase tracking-tight">
               Daily Goals
             </span>
@@ -105,7 +107,11 @@ export const TodayWellness: React.FC<TodayWellnessProps> = ({
 
         <div className="flex-1 space-y-2.5 min-w-0">
           {isLoading ? (
-            <p className="text-xs text-slate-400">Loading habits...</p>
+            <div className="space-y-2">
+              <div className="h-4 rounded-lg skeleton-shimmer" />
+              <div className="h-4 w-5/6 rounded-lg skeleton-shimmer" />
+              <div className="h-4 w-2/3 rounded-lg skeleton-shimmer" />
+            </div>
           ) : visibleGoals.length === 0 ? (
             <p className="text-xs text-slate-400">No daily goals set yet.</p>
           ) : (

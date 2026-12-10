@@ -8,16 +8,27 @@ import {
   Save, 
   Download, 
   RotateCcw,
-  Sparkles
+  Sparkles,
+  User,
+  Sun,
+  Moon,
+  Monitor,
+  Volume2,
+  Brain
 } from 'lucide-react';
 import { 
   getUserPreferences, 
   saveUserPreferencesToDb,
+  getExtendedPreferences,
+  saveExtendedPreferences,
+  updateProfileNameInDb,
   getMoodEntriesFromDb,
   getActivityLogsFromDb,
   getJournalEntriesFromDb
 } from '../../../services/sanctuaryDbService';
+import { getAiMemoryViaBackend, saveAiMemoryViaBackend, type AiMemoryItem } from '../../../services/emotionalAnalysisApi';
 import { useLanguage, LANGUAGES } from '../../../context/LanguageContext';
+import { useTheme, type ThemePreference } from '../../../context/ThemeContext';
 import { clearUserConversationHistory } from '../../../services/unifiedAnalysisService';
 
 interface SettingsSectionProps {
@@ -27,38 +38,78 @@ interface SettingsSectionProps {
 export const SettingsSection: React.FC<SettingsSectionProps> = ({ user }) => {
   const userId = user?.id || '';
   const { currentLanguage, setLanguage } = useLanguage();
+  const { theme, setTheme } = useTheme();
 
+  const [displayName, setDisplayName] = useState<string>(user?.name || '');
   const [communicationStyle, setCommunicationStyle] = useState<'empathetic' | 'gentle' | 'direct' | 'reflective'>('empathetic');
   const [dailyReminderEnabled, setDailyReminderEnabled] = useState<boolean>(true);
   const [dailyReminderTime, setDailyReminderTime] = useState<string>('09:00');
   const [pushNotifications, setPushNotifications] = useState<boolean>(true);
   const [emailNotifications, setEmailNotifications] = useState<boolean>(false);
+  const [voiceRate, setVoiceRate] = useState<number>(1.0);
+  const [autoSpeakVoiceMode, setAutoSpeakVoiceMode] = useState<boolean>(true);
+  const [reminderActivities, setReminderActivities] = useState<boolean>(true);
+  const [reminderJournal, setReminderJournal] = useState<boolean>(true);
+  const [reminderWeeklyReport, setReminderWeeklyReport] = useState<boolean>(true);
+  const [reminderGoals, setReminderGoals] = useState<boolean>(true);
+  const [memoryEnabled, setMemoryEnabled] = useState<boolean>(true);
+  const [memoryItems, setMemoryItems] = useState<AiMemoryItem[]>([]);
   const [isSaving, setIsSaving] = useState<boolean>(false);
   const [toastMsg, setToastMsg] = useState<string>('');
 
   useEffect(() => {
-    getUserPreferences(userId).then(prefs => {
+    void Promise.all([
+      getUserPreferences(userId),
+      getExtendedPreferences(userId),
+      getAiMemoryViaBackend().catch(() => ({ enabled: true, items: [] as AiMemoryItem[] }))
+    ]).then(([prefs, ext, mem]) => {
       setCommunicationStyle(prefs.communication_style);
       setDailyReminderEnabled(prefs.daily_reminder_enabled);
       setDailyReminderTime(prefs.daily_reminder_time);
       setPushNotifications(prefs.push_notifications);
       setEmailNotifications(prefs.email_notifications);
+      if (prefs.theme === 'light' || prefs.theme === 'dark' || prefs.theme === 'system') {
+        setTheme(prefs.theme);
+      }
+      setVoiceRate(ext.voiceRate);
+      setAutoSpeakVoiceMode(ext.autoSpeakVoiceMode);
+      setReminderActivities(ext.reminderActivities);
+      setReminderJournal(ext.reminderJournal);
+      setReminderWeeklyReport(ext.reminderWeeklyReport);
+      setReminderGoals(ext.reminderGoals);
+      setMemoryEnabled(mem.enabled);
+      setMemoryItems(mem.items || []);
     });
-  }, [userId]);
+  }, [userId, setTheme]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSaving(true);
-    await saveUserPreferencesToDb(userId, {
-      preferred_language: currentLanguage,
-      communication_style: communicationStyle,
-      daily_reminder_enabled: dailyReminderEnabled,
-      daily_reminder_time: dailyReminderTime,
-      push_notifications: pushNotifications,
-      email_notifications: emailNotifications
-    });
+    await Promise.all([
+      saveUserPreferencesToDb(userId, {
+        preferred_language: currentLanguage,
+        communication_style: communicationStyle,
+        daily_reminder_enabled: dailyReminderEnabled,
+        daily_reminder_time: dailyReminderTime,
+        push_notifications: pushNotifications,
+        email_notifications: emailNotifications,
+        theme
+      }),
+      saveExtendedPreferences(userId, {
+        voiceRate,
+        autoSpeakVoiceMode,
+        reminderActivities,
+        reminderJournal,
+        reminderWeeklyReport,
+        reminderGoals
+      }),
+      saveAiMemoryViaBackend(memoryEnabled, memoryItems).catch(() => null),
+      displayName.trim() && displayName.trim() !== user?.name
+        ? updateProfileNameInDb(userId, displayName)
+        : Promise.resolve(true)
+    ]);
     setIsSaving(false);
-    setToastMsg('Your preferences have been updated!');
+    setToastMsg('Your profile & preferences have been saved!');
     setTimeout(() => setToastMsg(''), 4000);
   };
 
@@ -130,6 +181,73 @@ export const SettingsSection: React.FC<SettingsSectionProps> = ({ user }) => {
       {/* Main Settings Form */}
       <form onSubmit={handleSave} className="bg-white rounded-3xl p-6 sm:p-8 border border-[#e5ebe6] shadow-sm space-y-8">
         
+        {/* Personal Profile & Theme */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <div className="space-y-3">
+            <div className="border-b border-slate-100 pb-2">
+              <label className="text-xs font-extrabold text-[#1B4332] uppercase tracking-wider flex items-center gap-2">
+                <User className="w-4 h-4 text-[#2D6A4F]" />
+                <span>Personal Profile</span>
+              </label>
+            </div>
+            <div className="space-y-2.5">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">Display Name</label>
+                <input
+                  type="text"
+                  value={displayName}
+                  onChange={(e) => setDisplayName(e.target.value)}
+                  placeholder="Your preferred name"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-[#fafcfb] border border-slate-200 text-xs text-slate-800 focus:outline-none focus:border-[#2D6A4F]"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">Account Email</label>
+                <input
+                  type="text"
+                  readOnly
+                  value={user?.email || 'Private account'}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-500 cursor-not-allowed"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-3">
+            <div className="border-b border-slate-100 pb-2">
+              <label className="text-xs font-extrabold text-[#1B4332] uppercase tracking-wider flex items-center gap-2">
+                <Sun className="w-4 h-4 text-amber-500" />
+                <span>Theme Appearance</span>
+              </label>
+            </div>
+            <div className="grid grid-cols-3 gap-2.5 pt-1">
+              {([
+                { id: 'light', label: 'Light Mode', icon: Sun },
+                { id: 'dark', label: 'Dark Mode', icon: Moon },
+                { id: 'system', label: 'System', icon: Monitor }
+              ] as { id: ThemePreference; label: string; icon: React.FC<{ className?: string }> }[]).map((opt) => {
+                const Icon = opt.icon;
+                const active = theme === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setTheme(opt.id)}
+                    className={`p-3.5 rounded-2xl border flex flex-col items-center gap-1.5 text-xs font-bold transition-all cursor-pointer btn-press ${
+                      active
+                        ? 'bg-[#E8F5E9] border-[#2D6A4F] text-[#1B4332] shadow-xs'
+                        : 'bg-[#fafcfb] border-slate-200 text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    <Icon className="w-4 h-4 text-[#2D6A4F]" />
+                    <span>{opt.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
         {/* Regional Language Selection */}
         <div className="space-y-3">
           <div className="flex items-center justify-between border-b border-slate-100 pb-2">
@@ -216,20 +334,79 @@ export const SettingsSection: React.FC<SettingsSectionProps> = ({ user }) => {
           </div>
         </div>
 
-        {/* Daily Reminder & Notifications */}
+        {/* Voice & AI Memory Settings */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <div className="space-y-3">
+            <div className="border-b border-slate-100 pb-2">
+              <label className="text-xs font-extrabold text-[#1B4332] uppercase tracking-wider flex items-center gap-2">
+                <Volume2 className="w-4 h-4 text-[#2D6A4F]" />
+                <span>Voice Companion Preferences</span>
+              </label>
+            </div>
+            <div className="p-4 rounded-2xl bg-[#fafcfb] border border-slate-200 space-y-3">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-bold text-slate-800">Default Speaking Pace</span>
+                <span className="font-extrabold text-[#2D6A4F]">{voiceRate.toFixed(2)}x</span>
+              </div>
+              <input
+                type="range"
+                min="0.75"
+                max="1.25"
+                step="0.05"
+                value={voiceRate}
+                onChange={(e) => setVoiceRate(parseFloat(e.target.value))}
+                className="w-full accent-[#2D6A4F] cursor-pointer"
+              />
+              <label className="flex items-center justify-between text-xs pt-1 cursor-pointer">
+                <span className="text-slate-700 font-semibold">Auto-speak replies in Voice Mode</span>
+                <input
+                  type="checkbox"
+                  checked={autoSpeakVoiceMode}
+                  onChange={(e) => setAutoSpeakVoiceMode(e.target.checked)}
+                  className="w-4 h-4 accent-[#2D6A4F]"
+                />
+              </label>
+            </div>
+          </div>
+
+          <div className="space-y-3">
+            <div className="border-b border-slate-100 pb-2">
+              <label className="text-xs font-extrabold text-[#1B4332] uppercase tracking-wider flex items-center gap-2">
+                <Brain className="w-4 h-4 text-[#2D6A4F]" />
+                <span>Personalization & AI Memory</span>
+              </label>
+            </div>
+            <div className="p-4 rounded-2xl bg-[#fafcfb] border border-slate-200 flex items-center justify-between gap-3">
+              <div>
+                <strong className="text-xs text-slate-800 block">Remember User-Approved Goals</strong>
+                <span className="text-[11px] text-slate-500">
+                  Stores only long-term wellness preferences ({memoryItems.length} saved). Manage individual memories inside AI Companion.
+                </span>
+              </div>
+              <input
+                type="checkbox"
+                checked={memoryEnabled}
+                onChange={(e) => setMemoryEnabled(e.target.checked)}
+                className="w-4 h-4 accent-[#2D6A4F] cursor-pointer shrink-0"
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* Daily Reminder & Granular Notifications */}
         <div className="space-y-3">
           <div className="border-b border-slate-100 pb-2">
             <label className="text-xs font-extrabold text-[#1B4332] uppercase tracking-wider flex items-center gap-2">
               <Bell className="w-4 h-4 text-[#2D6A4F]" />
-              <span>Daily Reflection Reminders</span>
+              <span>Notifications & Gentle Reminders</span>
             </label>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
             <div className="p-4 rounded-2xl bg-[#fafcfb] border border-slate-200 flex items-center justify-between">
               <div>
                 <strong className="text-xs text-slate-800 block">Daily Check-in Reminder</strong>
-                <span className="text-[11px] text-slate-500">Gentle notification to reflect once a day</span>
+                <span className="text-[11px] text-slate-500">Gentle notification once daily</span>
               </div>
               <input
                 type="checkbox"
@@ -241,8 +418,60 @@ export const SettingsSection: React.FC<SettingsSectionProps> = ({ user }) => {
 
             <div className="p-4 rounded-2xl bg-[#fafcfb] border border-slate-200 flex items-center justify-between">
               <div>
-                <strong className="text-xs text-slate-800 block">Preferred Reminder Time</strong>
-                <span className="text-[11px] text-slate-500">Time of day for your daily check-in</span>
+                <strong className="text-xs text-slate-800 block">Wellness Activities</strong>
+                <span className="text-[11px] text-slate-500">Remind for unfinished calming tasks</span>
+              </div>
+              <input
+                type="checkbox"
+                checked={reminderActivities}
+                onChange={e => setReminderActivities(e.target.checked)}
+                className="w-4 h-4 accent-[#2D6A4F] cursor-pointer"
+              />
+            </div>
+
+            <div className="p-4 rounded-2xl bg-[#fafcfb] border border-slate-200 flex items-center justify-between">
+              <div>
+                <strong className="text-xs text-slate-800 block">Journal Nudges</strong>
+                <span className="text-[11px] text-slate-500">Evening MY MIRROR prompt</span>
+              </div>
+              <input
+                type="checkbox"
+                checked={reminderJournal}
+                onChange={e => setReminderJournal(e.target.checked)}
+                className="w-4 h-4 accent-[#2D6A4F] cursor-pointer"
+              />
+            </div>
+
+            <div className="p-4 rounded-2xl bg-[#fafcfb] border border-slate-200 flex items-center justify-between">
+              <div>
+                <strong className="text-xs text-slate-800 block">Weekly Report Digest</strong>
+                <span className="text-[11px] text-slate-500">Sunday progress summary</span>
+              </div>
+              <input
+                type="checkbox"
+                checked={reminderWeeklyReport}
+                onChange={e => setReminderWeeklyReport(e.target.checked)}
+                className="w-4 h-4 accent-[#2D6A4F] cursor-pointer"
+              />
+            </div>
+
+            <div className="p-4 rounded-2xl bg-[#fafcfb] border border-slate-200 flex items-center justify-between">
+              <div>
+                <strong className="text-xs text-slate-800 block">Goal Milestones</strong>
+                <span className="text-[11px] text-slate-500">Gentle habit streak reminders</span>
+              </div>
+              <input
+                type="checkbox"
+                checked={reminderGoals}
+                onChange={e => setReminderGoals(e.target.checked)}
+                className="w-4 h-4 accent-[#2D6A4F] cursor-pointer"
+              />
+            </div>
+
+            <div className="p-4 rounded-2xl bg-[#fafcfb] border border-slate-200 flex items-center justify-between">
+              <div>
+                <strong className="text-xs text-slate-800 block">Preferred Time</strong>
+                <span className="text-[11px] text-slate-500">Daily reminder hour</span>
               </div>
               <input
                 type="time"

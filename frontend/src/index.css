@@ -3,6 +3,7 @@
 @layer base {
   html {
     scroll-behavior: smooth;
+    transition: background-color 240ms ease, color 240ms ease;
   }
 
   body {
@@ -22,12 +23,97 @@
   }
 }
 
+/* =====================================================================
+   DARK MODE DESIGN TOKENS (Non-destructive class-based overrides)
+   ===================================================================== */
+html.dark body {
+  background-color: #0b1411;
+  color: #e6f2ec;
+  background-image:
+    radial-gradient(at 0% 0%, rgba(45, 106, 79, 0.16) 0px, transparent 55%),
+    radial-gradient(at 100% 0%, rgba(16, 185, 129, 0.09) 0px, transparent 50%),
+    radial-gradient(at 50% 100%, rgba(6, 78, 59, 0.15) 0px, transparent 55%);
+}
+
+html.dark .bg-white,
+html.dark .bg-\[\#fafcfb\],
+html.dark .bg-\[\#f8faf8\],
+html.dark .bg-\[\#f4f7f5\] {
+  background-color: #111d18 !important;
+}
+
+html.dark aside {
+  background-color: #0f1915 !important;
+  border-color: #20332b !important;
+}
+
+html.dark header {
+  background-color: rgba(15, 25, 21, 0.9) !important;
+  border-color: #20332b !important;
+}
+
+html.dark .border-\[\#e5ebe6\],
+html.dark .border-\[\#d8e8dc\],
+html.dark .border-\[\#cde0d3\],
+html.dark .border-slate-200,
+html.dark .border-slate-100 {
+  border-color: #22362d !important;
+}
+
+html.dark .text-\[\#1B4332\],
+html.dark .text-slate-900,
+html.dark .text-slate-800 {
+  color: #e6f2ec !important;
+}
+
+html.dark .text-slate-700,
+html.dark .text-slate-600 {
+  color: #b7ccc0 !important;
+}
+
+html.dark .text-slate-500,
+html.dark .text-slate-400,
+html.dark .text-\[\#557B69\] {
+  color: #87a697 !important;
+}
+
+html.dark .bg-\[\#E8F5E9\],
+html.dark .bg-\[\#E2F0D9\],
+html.dark .bg-\[\#eaf4eb\] {
+  background-color: rgba(45, 106, 79, 0.25) !important;
+}
+
+html.dark input,
+html.dark select,
+html.dark textarea {
+  background-color: #0d1713 !important;
+  color: #e6f2ec !important;
+  border-color: #284035 !important;
+}
+
+html.dark input::placeholder,
+html.dark textarea::placeholder {
+  color: #6b887a !important;
+}
+
+html.dark .bg-gradient-to-r,
+html.dark .bg-gradient-to-br {
+  --tw-gradient-from: #13221c !important;
+  --tw-gradient-via: #162821 !important;
+  --tw-gradient-to: #14221d !important;
+}
+
 /* Glassmorphism custom classes - Light Sage Theme */
 .glass-panel {
   background: rgba(255, 255, 255, 0.92);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
   border: 1px solid #e5ebe6;
+}
+
+html.dark .glass-panel {
+  background: rgba(17, 29, 24, 0.92);
+  border-color: #22362d;
 }
 
 .glass-modal {
@@ -74,6 +160,27 @@
 
 .btn-press:active:not(:disabled) {
   transform: scale(0.97);
+}
+
+/* Skeleton shimmer */
+@keyframes shimmerSlide {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.skeleton-shimmer {
+  background: linear-gradient(90deg, #e9efeb 25%, #f4f8f5 50%, #e9efeb 75%);
+  background-size: 200% 100%;
+  animation: shimmerSlide 1.5s infinite linear;
+}
+
+html.dark .skeleton-shimmer {
+  background: linear-gradient(90deg, #16261f 25%, #1d3229 50%, #16261f 75%);
+  background-size: 200% 100%;
 }
 
 @keyframes pulseSlow {
@@ -176,6 +283,105 @@
   animation: voiceBar 1.15s ease-in-out infinite;
 }
 
+@keyframes floatSlow {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-5px); }
+}
+
+.animate-float-slow {
+  animation: floatSlow 6s ease-in-out infinite;
+}
+
+@keyframes badgePop {
+  0% { opacity: 0; transform: scale(0.82); }
+  65% { opacity: 1; transform: scale(1.06); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
+.animate-badge-pop {
+  animation: badgePop 0.45s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes calendarModalIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes calendarModalOut {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(6px) scale(0.97);
+  }
+}
+
+@keyframes backdropFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes backdropFadeOut {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@keyframes stickerBounce {
+  0%, 100% { transform: translateY(0) rotate(0deg); }
+  40% { transform: translateY(-4px) rotate(-4deg); }
+  70% { transform: translateY(-2px) rotate(3deg); }
+}
+
+.animate-calendar-in {
+  will-change: transform, opacity;
+  animation: calendarModalIn 0.24s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-calendar-out {
+  will-change: transform, opacity;
+  animation: calendarModalOut 0.18s cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+.animate-backdrop-in {
+  will-change: opacity;
+  animation: backdropFadeIn 0.22s ease-out both;
+}
+
+.animate-backdrop-out {
+  will-change: opacity;
+  animation: backdropFadeOut 0.18s ease-in both;
+}
+
+.animate-sticker-bounce {
+  animation: stickerBounce 3.6s ease-in-out infinite;
+}
+
+.stagger-1 { animation-delay: 40ms; }
+.stagger-2 { animation-delay: 90ms; }
+.stagger-3 { animation-delay: 140ms; }
+.stagger-4 { animation-delay: 190ms; }
+.stagger-5 { animation-delay: 240ms; }
+
+@media print {
+  aside,
+  header,
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
@@ -187,7 +393,15 @@
   .animate-slideInLeft,
   .animate-scaleIn,
   .animate-voice-bar,
-  .animate-pulse-slow {
+  .animate-pulse-slow,
+  .animate-float-slow,
+  .animate-badge-pop,
+  .animate-calendar-in,
+  .animate-calendar-out,
+  .animate-backdrop-in,
+  .animate-backdrop-out,
+  .animate-sticker-bounce,
+  .skeleton-shimmer {
     animation: none !important;
   }
 }

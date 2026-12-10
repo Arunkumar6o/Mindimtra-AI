@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   PhoneCall,
   Copy,
@@ -20,7 +20,8 @@ import {
   ChevronDown,
   ChevronUp,
   Loader2,
-  Trash2
+  Trash2,
+  AlertCircle
 } from 'lucide-react';
 import {
   getAppointments,
@@ -162,7 +163,10 @@ export const TherapyContactSection: React.FC<TherapyContactSectionProps> = ({
     'therapy' | 'meditation_circle' | 'coaching' | 'checkin'
   >('therapy');
   const [notes, setNotes] = useState<string>('');
+  const [bookingError, setBookingError] = useState<string | null>(null);
+  const [lastBookedId, setLastBookedId] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string>('');
+  const bookingsRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -206,6 +210,7 @@ export const TherapyContactSection: React.FC<TherapyContactSectionProps> = ({
       setSessionType('therapy');
     }
     setNotes('');
+    setBookingError(null);
     setShowModal(true);
   };
 
@@ -213,28 +218,54 @@ export const TherapyContactSection: React.FC<TherapyContactSectionProps> = ({
     e.preventDefault();
     if (isBooking) return;
     setIsBooking(true);
+    setBookingError(null);
 
-    const updated = await bookNewAppointment(userId, {
-      title,
-      providerName,
-      providerRole,
-      date: sessionDate,
-      time: sessionTime,
-      type: sessionType,
-      notes
-    });
+    try {
+      const prevIds = new Set(appointments.map((a) => a.id));
+      const updated = await bookNewAppointment(userId, {
+        title,
+        providerName,
+        providerRole,
+        date: sessionDate,
+        time: sessionTime,
+        type: sessionType,
+        notes
+      });
 
-    setAppointments(updated);
-    setIsBooking(false);
-    setShowModal(false);
-    showToast('Your care session has been booked and saved!');
+      const createdRecord = updated.find((a) => !prevIds.has(a.id)) || updated[0];
+      if (createdRecord?.id) {
+        setLastBookedId(createdRecord.id);
+      }
+      setAppointments(updated);
+      setShowModal(false);
+      showToast('Your care session has been booked and appears below!');
+
+      setTimeout(() => {
+        bookingsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 120);
+    } catch (err: unknown) {
+      setBookingError(
+        err instanceof Error && err.message
+          ? err.message
+          : 'Could not complete your booking right now. Please try again.'
+      );
+    } finally {
+      setIsBooking(false);
+    }
   };
 
   const handleConfirmCancel = async (id: string) => {
-    const updated = await cancelAppointment(userId, id);
-    setAppointments(updated);
-    setConfirmCancelId(null);
-    showToast('Appointment cancelled.');
+    try {
+      const updated = await cancelAppointment(userId, id);
+      setAppointments(updated);
+      if (lastBookedId === id) setLastBookedId(null);
+      setConfirmCancelId(null);
+      showToast('Appointment cancelled.');
+    } catch (err: unknown) {
+      showToast(
+        err instanceof Error && err.message ? err.message : 'Unable to cancel session.'
+      );
+    }
   };
 
   const q = searchQuery.trim().toLowerCase();
@@ -390,166 +421,44 @@ export const TherapyContactSection: React.FC<TherapyContactSectionProps> = ({
         </div>
       </div>
 
-      {/* 1. Scheduled Care Sessions (Appointments) */}
-      {showSection('appointments') && (
-        <section className="bg-white rounded-3xl p-6 sm:p-7 border border-[#e5ebe6] shadow-xs space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3.5">
-            <div>
-              <h3 className="text-sm sm:text-base font-bold text-[#1B4332] flex items-center gap-2">
-                <CalendarIcon className="w-4 h-4 text-[#2D6A4F]" />
-                <span>Upcoming Care Sessions ({filteredAppointments.length})</span>
-              </h3>
-              <p className="text-[11px] text-[#557B69] mt-0.5">
-                Confidential video consultations & guided circles synced with your account
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => openBookingForTherapist()}
-              className="px-3.5 py-1.5 rounded-xl bg-[#E8F5E9] hover:bg-[#D8F3DC] border border-[#d8e8dc] text-[#2D6A4F] text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Schedule</span>
-            </button>
-          </div>
-
-          {isLoadingAppointments ? (
-            <div className="py-10 flex items-center justify-center gap-2 text-xs text-[#557B69]">
-              <Loader2 className="w-4 h-4 animate-spin text-[#2D6A4F]" />
-              <span>Loading your scheduled sessions...</span>
-            </div>
-          ) : filteredAppointments.length === 0 ? (
-            <div className="py-10 px-4 rounded-2xl bg-[#f8faf8] border border-dashed border-[#d8e8dc] text-center space-y-3">
-              <CalendarIcon className="w-8 h-8 text-[#2D6A4F]/50 mx-auto" />
-              <div className="space-y-1">
-                <p className="text-xs font-bold text-[#1B4332]">
-                  {q ? 'No sessions match your search' : 'No upcoming appointments scheduled'}
-                </p>
-                <p className="text-[11px] text-[#557B69]">
-                  Choose a licensed therapist below or book a quick check-in session anytime.
-                </p>
-              </div>
-              {!q && (
-                <button
-                  type="button"
-                  onClick={() => openBookingForTherapist()}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#2D6A4F] hover:bg-[#1B4332] text-white text-xs font-bold shadow-xs transition-all cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Book Your First Session</span>
-                </button>
-              )}
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 gap-3">
-              {filteredAppointments.map((apt) => (
-                <div
-                  key={apt.id}
-                  className="p-4 sm:p-5 rounded-2xl bg-[#fafcfb] border border-[#e5ebe6] text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:border-[#2D6A4F]/40 transition-all"
-                >
-                  <div className="space-y-1.5">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="px-2.5 py-0.5 rounded-full bg-[#E8F5E9] text-[#2D6A4F] font-bold text-[10px] uppercase">
-                        {apt.type.replace('_', ' ')}
-                      </span>
-                      <h4 className="font-bold text-[#1B4332] text-sm">{apt.title}</h4>
-                    </div>
-
-                    <div className="text-slate-600 flex items-center gap-2">
-                      <User className="w-3.5 h-3.5 text-[#2D6A4F] shrink-0" />
-                      <span>
-                        <strong className="text-slate-800">{apt.provider_name}</strong> •{' '}
-                        <span className="text-slate-500">{apt.provider_role}</span>
-                      </span>
-                    </div>
-
-                    {apt.notes && (
-                      <p className="text-slate-500 italic text-[11px]">"{apt.notes}"</p>
-                    )}
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-                    <div className="text-left sm:text-right mr-1">
-                      <div className="font-bold text-[#1B4332] text-xs flex items-center gap-1 sm:justify-end">
-                        <Clock className="w-3.5 h-3.5 text-[#2D6A4F]" />
-                        <span>{apt.appointment_time}</span>
-                      </div>
-                      <span className="text-[11px] text-[#557B69]">{apt.appointment_date}</span>
-                    </div>
-
-                    <a
-                      href={apt.meeting_link || '#'}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="px-4 py-2 rounded-xl bg-[#2D6A4F] hover:bg-[#1B4332] text-white font-bold text-xs transition-all shadow-xs flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Video className="w-3.5 h-3.5" />
-                      <span>Join Room</span>
-                    </a>
-
-                    {confirmCancelId === apt.id ? (
-                      <div className="flex items-center gap-1.5 bg-rose-50 border border-rose-200 px-2.5 py-1 rounded-xl">
-                        <button
-                          type="button"
-                          onClick={() => void handleConfirmCancel(apt.id)}
-                          className="text-[11px] font-bold text-rose-700 hover:underline cursor-pointer"
-                        >
-                          Confirm Cancel
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmCancelId(null)}
-                          className="text-[11px] font-medium text-slate-500 hover:text-slate-800 cursor-pointer"
-                        >
-                          Keep
-                        </button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setConfirmCancelId(apt.id)}
-                        className="p-2 rounded-xl bg-white border border-[#e5ebe6] hover:bg-rose-50 hover:border-rose-200 text-slate-400 hover:text-rose-600 transition-all cursor-pointer"
-                        title="Cancel Appointment"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* 2. Licensed Therapist Directory with Direct Booking */}
+      {/* 1. Licensed Therapist Directory & Direct Booking */}
       {showSection('therapists') && (
         <section className="bg-white rounded-3xl p-6 sm:p-7 border border-[#e5ebe6] shadow-xs space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3.5">
             <div>
               <h3 className="text-sm sm:text-base font-bold text-[#1B4332] flex items-center gap-2">
                 <UserCheck className="w-4 h-4 text-[#2D6A4F]" />
-                <span>Licensed Mental Health Therapists</span>
+                <span>Book a Care Session with a Licensed Therapist</span>
               </h3>
               <p className="text-[11px] text-[#557B69] mt-0.5">
-                Pick a specialist to schedule a 1-on-1 consultation directly
+                Pick a specialist below or schedule a custom session — booked records appear immediately below
               </p>
             </div>
-            <span className="text-[11px] text-[#2D6A4F] bg-[#E8F5E9] border border-[#d8e8dc] px-2.5 py-1 rounded-full font-semibold">
-              Verified Credentials
-            </span>
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] text-[#2D6A4F] bg-[#E8F5E9] border border-[#d8e8dc] px-2.5 py-1 rounded-full font-semibold">
+                Verified Credentials
+              </span>
+              <button
+                type="button"
+                onClick={() => openBookingForTherapist()}
+                className="px-3.5 py-1.5 rounded-xl bg-[#E8F5E9] hover:bg-[#D8F3DC] border border-[#d8e8dc] text-[#2D6A4F] text-xs font-bold flex items-center gap-1.5 btn-press cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Custom Booking</span>
+              </button>
+            </div>
           </div>
 
           {filteredTherapists.length === 0 ? (
             <p className="text-xs text-slate-400 text-center py-6">
-              No therapists match "{searchQuery}".
+              No therapists match &ldquo;{searchQuery}&rdquo;.
             </p>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               {filteredTherapists.map((t) => (
                 <div
                   key={t.name}
-                  className="p-5 rounded-2xl bg-[#fafcfb] border border-[#e5ebe6] hover:border-[#2D6A4F]/50 hover:bg-[#f6faf7] transition-all text-xs space-y-3 flex flex-col justify-between"
+                  className="p-5 rounded-2xl bg-[#fafcfb] border border-[#e5ebe6] card-interactive text-xs space-y-3 flex flex-col justify-between"
                 >
                   <div className="space-y-2">
                     <div className="flex items-start justify-between gap-2">
@@ -590,13 +499,184 @@ export const TherapyContactSection: React.FC<TherapyContactSectionProps> = ({
                   <button
                     type="button"
                     onClick={() => openBookingForTherapist(t)}
-                    className="w-full py-2.5 rounded-xl bg-[#2D6A4F] hover:bg-[#1B4332] text-white font-bold text-xs shadow-xs transition-all cursor-pointer flex items-center justify-center gap-1.5"
+                    className="w-full py-2.5 rounded-xl bg-[#2D6A4F] hover:bg-[#1B4332] text-white font-bold text-xs shadow-xs btn-press cursor-pointer flex items-center justify-center gap-1.5"
                   >
                     <CalendarIcon className="w-3.5 h-3.5" />
                     <span>Book Session</span>
                   </button>
                 </div>
               ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* 2. Booked Care Session Records (Always displayed below booking in Card Format) */}
+      {(showSection('appointments') || activeTab === 'therapists') && (
+        <section
+          id="booked-session-records"
+          ref={bookingsRef}
+          className="bg-white rounded-3xl p-6 sm:p-7 border border-[#e5ebe6] shadow-xs space-y-5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3.5">
+            <div>
+              <h3 className="text-sm sm:text-base font-bold text-[#1B4332] flex items-center gap-2">
+                <CalendarIcon className="w-4 h-4 text-[#2D6A4F]" />
+                <span>Your Booked Session Records ({filteredAppointments.length})</span>
+              </h3>
+              <p className="text-[11px] text-[#557B69] mt-0.5">
+                Every confirmed session booking appears below as a quick-access card
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => openBookingForTherapist()}
+              className="px-3.5 py-1.5 rounded-xl bg-[#E8F5E9] hover:bg-[#D8F3DC] border border-[#d8e8dc] text-[#2D6A4F] text-xs font-bold flex items-center gap-1.5 btn-press cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Book Another</span>
+            </button>
+          </div>
+
+          {isLoadingAppointments ? (
+            <div className="py-10 flex items-center justify-center gap-2 text-xs text-[#557B69]">
+              <Loader2 className="w-4 h-4 animate-spin text-[#2D6A4F]" />
+              <span>Loading your booked sessions...</span>
+            </div>
+          ) : filteredAppointments.length === 0 ? (
+            <div className="py-10 px-4 rounded-2xl bg-[#f8faf8] border border-dashed border-[#d8e8dc] text-center space-y-3">
+              <CalendarIcon className="w-8 h-8 text-[#2D6A4F]/50 mx-auto" />
+              <div className="space-y-1">
+                <p className="text-xs font-bold text-[#1B4332]">
+                  {q ? 'No booked sessions match your search' : 'No sessions booked yet'}
+                </p>
+                <p className="text-[11px] text-[#557B69]">
+                  Select a therapist above or click Book Session to see your confirmed booking card here.
+                </p>
+              </div>
+              {!q && (
+                <button
+                  type="button"
+                  onClick={() => openBookingForTherapist()}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#2D6A4F] hover:bg-[#1B4332] text-white text-xs font-bold shadow-xs btn-press cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Book Your First Session</span>
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {filteredAppointments.map((apt) => {
+                const isJustBooked = lastBookedId === apt.id;
+                return (
+                  <div
+                    key={apt.id}
+                    className={`rounded-2xl p-5 border flex flex-col justify-between gap-4 card-interactive ${
+                      isJustBooked
+                        ? 'bg-[#E8F5E9]/45 border-[#2D6A4F] ring-2 ring-[#2D6A4F]/15 animate-scaleIn'
+                        : 'bg-[#fafcfb] border-[#e5ebe6]'
+                    }`}
+                  >
+                    <div className="space-y-3">
+                      {/* Card Header Badges */}
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <span className="px-2.5 py-0.5 rounded-full bg-[#E8F5E9] text-[#2D6A4F] font-bold text-[10px] uppercase tracking-wide">
+                          {apt.type.replace('_', ' ')}
+                        </span>
+                        <span
+                          className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold inline-flex items-center gap-1 ${
+                            isJustBooked
+                              ? 'bg-[#2D6A4F] text-white'
+                              : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                          }`}
+                        >
+                          <CheckCircle2 className="w-3 h-3" />
+                          <span>{isJustBooked ? 'Just Booked' : (apt.status || 'Confirmed')}</span>
+                        </span>
+                      </div>
+
+                      {/* Title & Provider */}
+                      <div>
+                        <h4 className="font-bold text-[#1B4332] text-sm leading-snug">{apt.title}</h4>
+                        <div className="text-[11px] text-slate-600 flex items-start gap-1.5 mt-1.5">
+                          <User className="w-3.5 h-3.5 text-[#2D6A4F] shrink-0 mt-0.5" />
+                          <div>
+                            <strong className="text-slate-800 block">{apt.provider_name}</strong>
+                            <span className="text-[10px] text-slate-500">{apt.provider_role}</span>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Date & Time Strip */}
+                      <div className="grid grid-cols-2 gap-2 p-2.5 rounded-xl bg-white border border-[#e5ebe6] text-[11px]">
+                        <div>
+                          <span className="text-[9px] uppercase font-bold text-slate-400 block">Date</span>
+                          <span className="font-bold text-[#1B4332] flex items-center gap-1 mt-0.5">
+                            <CalendarIcon className="w-3 h-3 text-[#2D6A4F] shrink-0" />
+                            <span className="truncate">{apt.appointment_date}</span>
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-[9px] uppercase font-bold text-slate-400 block">Time</span>
+                          <span className="font-bold text-[#1B4332] flex items-center gap-1 mt-0.5">
+                            <Clock className="w-3 h-3 text-[#2D6A4F] shrink-0" />
+                            <span className="truncate">{apt.appointment_time}</span>
+                          </span>
+                        </div>
+                      </div>
+
+                      {apt.notes && (
+                        <p className="text-slate-600 italic text-[11px] bg-white p-2.5 rounded-xl border border-slate-100 line-clamp-2">
+                          &ldquo;{apt.notes}&rdquo;
+                        </p>
+                      )}
+                    </div>
+
+                    {/* Card Footer Actions */}
+                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                      <a
+                        href={apt.meeting_link || '#'}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="flex-1 py-2 px-3 rounded-xl bg-[#2D6A4F] hover:bg-[#1B4332] text-white font-bold text-xs shadow-xs btn-press flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Video className="w-3.5 h-3.5" />
+                        <span>Join Room</span>
+                      </a>
+
+                      {confirmCancelId === apt.id ? (
+                        <div className="flex items-center gap-1.5 bg-rose-50 border border-rose-200 px-2.5 py-1.5 rounded-xl">
+                          <button
+                            type="button"
+                            onClick={() => void handleConfirmCancel(apt.id)}
+                            className="text-[11px] font-bold text-rose-700 hover:underline cursor-pointer"
+                          >
+                            Confirm
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmCancelId(null)}
+                            className="text-[11px] font-medium text-slate-500 hover:text-slate-800 cursor-pointer"
+                          >
+                            Keep
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmCancelId(apt.id)}
+                          className="p-2 rounded-xl bg-white border border-[#e5ebe6] hover:bg-rose-50 hover:border-rose-200 text-slate-400 hover:text-rose-600 btn-press cursor-pointer"
+                          title="Cancel Booking"
+                          aria-label="Cancel Booking"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           )}
         </section>
@@ -740,7 +820,7 @@ export const TherapyContactSection: React.FC<TherapyContactSectionProps> = ({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-white rounded-3xl p-6 sm:p-8 max-w-lg w-full border border-[#e5ebe6] shadow-2xl space-y-5"
+            className="bg-white rounded-3xl p-6 sm:p-8 max-w-lg w-full border border-[#e5ebe6] shadow-2xl space-y-5 animate-scaleIn"
           >
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div>
@@ -752,11 +832,18 @@ export const TherapyContactSection: React.FC<TherapyContactSectionProps> = ({
               <button
                 type="button"
                 onClick={() => setShowModal(false)}
-                className="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+                className="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 btn-press cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
+
+            {bookingError && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{bookingError}</span>
+              </div>
+            )}
 
             <form onSubmit={handleBook} className="space-y-4">
               <div>
@@ -799,32 +886,62 @@ export const TherapyContactSection: React.FC<TherapyContactSectionProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Day / Date
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={sessionDate}
-                    onChange={(e) => setSessionDate(e.target.value)}
-                    placeholder="e.g. Next Monday"
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#fafcfb] border border-slate-200 text-xs text-slate-800 focus:outline-none focus:border-[#2D6A4F]"
-                  />
+              <div className="space-y-2">
+                <label className="block text-xs font-bold text-slate-700">
+                  Day / Date
+                </label>
+                <div className="flex flex-wrap gap-1.5">
+                  {['Today', 'Tomorrow', 'This Friday', 'Next Monday'].map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setSessionDate(preset)}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border btn-press cursor-pointer ${
+                        sessionDate === preset
+                          ? 'bg-[#2D6A4F] text-white border-[#2D6A4F]'
+                          : 'bg-[#f8faf8] text-slate-600 border-slate-200 hover:bg-[#E8F5E9]'
+                      }`}
+                    >
+                      {preset}
+                    </button>
+                  ))}
                 </div>
+                <input
+                  type="text"
+                  required
+                  value={sessionDate}
+                  onChange={(e) => setSessionDate(e.target.value)}
+                  placeholder="e.g. Next Monday or Dec 14"
+                  className="w-full px-3.5 py-2 rounded-xl bg-[#fafcfb] border border-slate-200 text-xs text-slate-800 focus:outline-none focus:border-[#2D6A4F]"
+                />
+              </div>
 
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Time</label>
-                  <input
-                    type="text"
-                    required
-                    value={sessionTime}
-                    onChange={(e) => setSessionTime(e.target.value)}
-                    placeholder="e.g. 11:00 AM"
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#fafcfb] border border-slate-200 text-xs text-slate-800 focus:outline-none focus:border-[#2D6A4F]"
-                  />
+              <div className="space-y-2">
+                <label className="block text-xs font-bold text-slate-700">Time Slot</label>
+                <div className="flex flex-wrap gap-1.5">
+                  {['09:30 AM', '11:00 AM', '02:00 PM', '04:30 PM', '06:00 PM'].map((slot) => (
+                    <button
+                      key={slot}
+                      type="button"
+                      onClick={() => setSessionTime(slot)}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border btn-press cursor-pointer ${
+                        sessionTime === slot
+                          ? 'bg-[#2D6A4F] text-white border-[#2D6A4F]'
+                          : 'bg-[#f8faf8] text-slate-600 border-slate-200 hover:bg-[#E8F5E9]'
+                      }`}
+                    >
+                      {slot}
+                    </button>
+                  ))}
                 </div>
+                <input
+                  type="text"
+                  required
+                  value={sessionTime}
+                  onChange={(e) => setSessionTime(e.target.value)}
+                  placeholder="e.g. 11:00 AM"
+                  className="w-full px-3.5 py-2 rounded-xl bg-[#fafcfb] border border-slate-200 text-xs text-slate-800 focus:outline-none focus:border-[#2D6A4F]"
+                />
               </div>
 
               <div>

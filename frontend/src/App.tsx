@@ -14,6 +14,7 @@ import {
 import { getUserPreferences } from './services/sanctuaryDbService';
 import { CheckCircle2, AlertCircle, Loader2, Sprout, RotateCcw, LogOut } from 'lucide-react';
 import { LanguageProvider, useLanguage } from './context/LanguageContext';
+import { ThemeProvider, useTheme } from './context/ThemeContext';
 import type { AuthUser, StoredInitialAssessmentRecord } from './types/assessment';
 
 function isDashboardRouteRequested(): boolean {
@@ -42,6 +43,7 @@ function isRankingRouteRequested(): boolean {
 
 function AppContent() {
   const { setLanguage } = useLanguage();
+  const { setTheme } = useTheme();
   const [activeOption, setActiveOption] = useState<string>(() =>
     isDashboardRouteRequested() ||
     isAssessmentRouteRequested() ||
@@ -140,8 +142,13 @@ function AppContent() {
     let cancelled = false;
 
     void getUserPreferences(user.id).then((prefs) => {
-      if (!cancelled && prefs.preferred_language) {
-        setLanguage(prefs.preferred_language);
+      if (!cancelled) {
+        if (prefs.preferred_language) {
+          setLanguage(prefs.preferred_language);
+        }
+        if (prefs.theme === 'light' || prefs.theme === 'dark' || prefs.theme === 'system') {
+          setTheme(prefs.theme);
+        }
       }
     });
 
@@ -445,9 +452,11 @@ function AppContent() {
 
 export function App() {
   return (
-    <LanguageProvider>
-      <AppContent />
-    </LanguageProvider>
+    <ThemeProvider>
+      <LanguageProvider>
+        <AppContent />
+      </LanguageProvider>
+    </ThemeProvider>
   );
 }
 

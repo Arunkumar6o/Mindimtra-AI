@@ -13,15 +13,19 @@ import {
   Sparkles,
   HeartHandshake,
   X,
-  Award
+  Award,
+  MessageSquareHeart,
+  BarChart3
 } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
 
 export type SidebarTab =
   | 'dashboard'
+  | 'companion'
   | 'mood'
   | 'my-mirror'
   | 'final-ranking'
+  | 'weekly-report'
   | 'meditation'
   | 'activities'
   | 'therapy-contact'
@@ -47,9 +51,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const mainNavItems = [
     { id: 'dashboard', label: t('dashboard', 'Dashboard'), icon: LayoutDashboard },
+    { id: 'companion', label: t('ai_companion', 'AI Companion'), icon: MessageSquareHeart },
     { id: 'mood', label: t('mood', 'Mood Tracking'), icon: Smile },
     { id: 'my-mirror', label: t('my_mirror', 'MY MIRROR'), icon: Heart },
     { id: 'final-ranking', label: t('final_ranking', 'Final Ranking'), icon: Award },
+    { id: 'weekly-report', label: t('weekly_report', 'Weekly Report'), icon: BarChart3 },
     { id: 'meditation', label: t('meditation', 'Meditation & Breathing'), icon: Wind },
     { id: 'activities', label: t('activities', 'My Activity'), icon: Sparkles },
     { id: 'therapy-contact', label: t('therapy_contact', 'Therapy Contact'), icon: HeartHandshake },

@@ -14,14 +14,28 @@ import { RecentActivityTimeline } from './RecentActivityTimeline';
 import { AIModulesSection } from '../AIModulesSection';
 import { FinalRankingSummaryCard } from './FinalRankingSummaryCard';
 import { WearableMetricsRow } from './WearableMetricsRow';
+import { AchievementsSummaryCard } from './AchievementsSummaryCard';
+import { LatestReportPreviewCard } from './LatestReportPreviewCard';
 import { LanguageDrawer } from './LanguageDrawer';
 import { CheckCircle2, X, ArrowLeft, LayoutDashboard } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
 import {
   saveUserPreferencesToDb,
   getMoodEntriesFromDb,
-  type MoodEntryRecord
+  getActivityLogsFromDb,
+  getJournalEntriesFromDb,
+  getWellnessGoals,
+  type MoodEntryRecord,
+  type ActivityLogRecord,
+  type JournalEntryRecord,
+  type WellnessGoalRecord
 } from '../../services/sanctuaryDbService';
+import {
+  getLatestFinalRankingViaBackend,
+  getAiMemoryViaBackend,
+  type FinalRankingRecord,
+  type AiMemoryItem
+} from '../../services/emotionalAnalysisApi';
 
 // Section views
 import { MeditationSection } from './sections/MeditationSection';
@@ -33,6 +47,8 @@ import { CommunitySection } from './sections/CommunitySection';
 import { SettingsSection } from './sections/SettingsSection';
 import { WellnessActivitiesSection } from './sections/WellnessActivitiesSection';
 import { EmotionalAnalysisHub } from './sections/EmotionalAnalysisHub';
+import { WeeklyReportSection } from './sections/WeeklyReportSection';
+import { AICompanionPage } from '../companion/AICompanionPage';
 
 interface MindmitraDashboardProps {
   user: { id?: string; email: string; name: string } | null;
@@ -42,9 +58,11 @@ interface MindmitraDashboardProps {
 
 const TAB_LABELS: Record<SidebarTab, string> = {
   dashboard: 'Dashboard',
+  companion: 'AI Companion',
   mood: 'Mood Tracking',
   'my-mirror': 'MY MIRROR',
   'final-ranking': 'Final Ranking',
+  'weekly-report': 'Weekly Report',
   meditation: 'Meditation & Breathing',
   activities: 'My Activity',
   'therapy-contact': 'Therapy Contact',
@@ -59,6 +77,7 @@ export const MindmitraDashboard: React.FC<MindmitraDashboardProps> = ({
   onLogout
 }) => {
   const [activeSidebarTab, setActiveSidebarTab] = useState<SidebarTab>('dashboard');
+  const [companionInitialMode, setCompanionInitialMode] = useState<'text' | 'voice'>('text');
   const [therapyFocus, setTherapyFocus] = useState<
     'all' | 'crisis' | 'therapists' | 'appointments' | 'guides'
   >('all');
@@ -66,6 +85,12 @@ export const MindmitraDashboard: React.FC<MindmitraDashboardProps> = ({
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [activeToast, setActiveToast] = useState<string | null>(null);
   const [moodEntries, setMoodEntries] = useState<MoodEntryRecord[]>([]);
+  const [activityLogs, setActivityLogs] = useState<ActivityLogRecord[]>([]);
+  const [journalEntries, setJournalEntries] = useState<JournalEntryRecord[]>([]);
+  const [goals, setGoals] = useState<WellnessGoalRecord[]>([]);
+  const [latestRanking, setLatestRanking] = useState<FinalRankingRecord | null>(null);
+  const [memories, setMemories] = useState<AiMemoryItem[]>([]);
+  const [overviewLoading, setOverviewLoading] = useState<boolean>(true);
 
   const userId = user?.id || '';
   const { t } = useLanguage();
@@ -74,8 +99,23 @@ export const MindmitraDashboard: React.FC<MindmitraDashboardProps> = ({
   useEffect(() => {
     if (activeSidebarTab !== 'dashboard' || !userId) return;
     let cancelled = false;
-    void getMoodEntriesFromDb(userId).then((entries) => {
-      if (!cancelled) setMoodEntries(entries);
+    setOverviewLoading(true);
+    void Promise.all([
+      getMoodEntriesFromDb(userId).catch(() => []),
+      getActivityLogsFromDb(userId).catch(() => []),
+      getJournalEntriesFromDb(userId).catch(() => []),
+      getWellnessGoals(userId).catch(() => []),
+      getLatestFinalRankingViaBackend(false).catch(() => ({ latest: null })),
+      getAiMemoryViaBackend().catch(() => ({ enabled: false, items: [] as AiMemoryItem[] }))
+    ]).then(([entries, acts, journals, goalList, rankRes, memRes]) => {
+      if (cancelled) return;
+      setMoodEntries(entries);
+      setActivityLogs(acts);
+      setJournalEntries(journals);
+      setGoals(goalList);
+      setLatestRanking(rankRes?.latest || null);
+      if (memRes?.enabled) setMemories(memRes.items || []);
+      setOverviewLoading(false);
     });
     return () => {
       cancelled = true;
@@ -85,7 +125,14 @@ export const MindmitraDashboard: React.FC<MindmitraDashboardProps> = ({
   const navigateToTab = (tab: SidebarTab) => {
     if (tab === 'therapy-contact' || tab === 'help') setTherapyFocus('all');
     if (tab === 'my-mirror') setMirrorFocus('journal');
+    if (tab === 'companion') setCompanionInitialMode('text');
     setActiveSidebarTab(tab);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const openCompanion = (mode: 'text' | 'voice' = 'text') => {
+    setCompanionInitialMode(mode);
+    setActiveSidebarTab('companion');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -138,10 +185,16 @@ export const MindmitraDashboard: React.FC<MindmitraDashboardProps> = ({
         <TopHeader
           userName={userName}
           userEmail={user?.email}
+          userId={userId}
           onLogout={onLogout}
           onOpenSettings={() => navigateToTab('settings')}
           onNavigateTab={navigateToTab}
           onToggleMobileSidebar={() => setMobileSidebarOpen(true)}
+          onThemeChanged={(nextTheme) => {
+            if (user?.id) {
+              void saveUserPreferencesToDb(user.id, { theme: nextTheme });
+            }
+          }}
         />
 
         {/* Dynamic Toast Alert Notification */}
@@ -195,12 +248,14 @@ export const MindmitraDashboard: React.FC<MindmitraDashboardProps> = ({
                 onOpenFinalRanking={() => navigateToTab('final-ranking')}
               />
 
-              {/* Row 2: Quick Actions 4-Card Strip */}
+              {/* Row 2: Quick Actions 6-Card Strip */}
               <QuickActionsStrip
+                onStartAIConversation={() => openCompanion('text')}
+                onStartVoiceConversation={() => openCompanion('voice')}
                 onStartMeditation={() => navigateToTab('meditation')}
                 onWriteJournal={() => openMyMirror('journal')}
                 onCheckMood={() => navigateToTab('mood')}
-                onTalkCommunity={() => navigateToTab('community')}
+                onViewWeeklyReport={() => navigateToTab('weekly-report')}
               />
 
               {/* Heart Rate & Steps Walked Cards */}
@@ -273,6 +328,30 @@ export const MindmitraDashboard: React.FC<MindmitraDashboardProps> = ({
                 </div>
               </div>
 
+              {/* Row 4b: Achievements & Streaks + Weekly Pulse & Personalized Next Steps */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+                <div className="lg:col-span-6">
+                  <AchievementsSummaryCard
+                    moodEntries={moodEntries}
+                    activityLogs={activityLogs}
+                    journalEntries={journalEntries}
+                    goals={goals}
+                    isLoading={overviewLoading}
+                    onOpenActivities={() => navigateToTab('activities')}
+                  />
+                </div>
+                <div className="lg:col-span-6">
+                  <LatestReportPreviewCard
+                    ranking={latestRanking}
+                    moodEntries={moodEntries}
+                    activityLogs={activityLogs}
+                    goals={goals}
+                    memories={memories}
+                    onNavigateTab={navigateToTab}
+                  />
+                </div>
+              </div>
+
               {/* Row 5: Quick Reflection & Emotion Check-In */}
               <div className="pt-2">
                 <AIModulesSection
@@ -281,10 +360,23 @@ export const MindmitraDashboard: React.FC<MindmitraDashboardProps> = ({
                 />
               </div>
             </>
+          ) : activeSidebarTab === 'companion' ? (
+            <AICompanionPage
+              key={`companion-${companionInitialMode}`}
+              user={{ id: userId, email: user?.email || '', name: user?.name || 'Friend' }}
+              isOnboarding={false}
+              embedded={true}
+              initialMode={companionInitialMode}
+              onCompleteOnboarding={() => navigateToTab('dashboard')}
+              onBackToDashboard={() => navigateToTab('dashboard')}
+              onLogout={onLogout}
+            />
           ) : activeSidebarTab === 'final-ranking' ? (
             <EmotionalAnalysisHub
               user={user}
             />
+          ) : activeSidebarTab === 'weekly-report' ? (
+            <WeeklyReportSection user={user} />
           ) : activeSidebarTab === 'meditation' ? (
             <MeditationSection user={user} onNavigateHome={() => navigateToTab('dashboard')} />
           ) : activeSidebarTab === 'activities' ? (

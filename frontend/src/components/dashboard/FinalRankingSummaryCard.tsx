@@ -7,13 +7,15 @@ import {
   TrendingDown,
   Minus,
   AlertCircle,
-  Loader2,
-  Sparkles
+  Sparkles,
+  RotateCcw
 } from 'lucide-react';
 import {
   getLatestFinalRankingViaBackend,
+  getFinalRankingHistoryViaBackend,
   type FinalRankingRecord
 } from '../../services/emotionalAnalysisApi';
+import { useCountUp } from '../../hooks/useCountUp';
 
 interface FinalRankingSummaryCardProps {
   onOpenFinalRanking: () => void;
@@ -52,31 +54,49 @@ export const FinalRankingSummaryCard: React.FC<FinalRankingSummaryCardProps> = (
   onOpenFinalRanking
 }) => {
   const [ranking, setRanking] = useState<FinalRankingRecord | null>(null);
+  const [history, setHistory] = useState<FinalRankingRecord[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  useEffect(() => {
-    let cancelled = false;
-    void getLatestFinalRankingViaBackend(false)
-      .then((res) => {
-        if (!cancelled) {
-          setRanking(res.latest || null);
-          setErrorMsg(null);
-        }
+  const loadSummary = () => {
+    setIsLoading(true);
+    setErrorMsg(null);
+    void Promise.all([
+      getLatestFinalRankingViaBackend(false),
+      getFinalRankingHistoryViaBackend(5).catch(() => ({ success: true, history: [] }))
+    ])
+      .then(([latestRes, histRes]) => {
+        setRanking(latestRes.latest || null);
+        setHistory(histRes.history || []);
       })
       .catch((err: any) => {
-        if (!cancelled) {
-          setErrorMsg(err?.message || 'Unable to load latest Final Ranking from backend.');
-        }
+        setErrorMsg(err?.message || 'Unable to load latest Final Ranking.');
       })
       .finally(() => {
-        if (!cancelled) setIsLoading(false);
+        setIsLoading(false);
       });
+  };
 
-    return () => {
-      cancelled = true;
-    };
+  useEffect(() => {
+    loadSummary();
   }, []);
+
+  const previousRanking =
+    history.find(
+      (item) =>
+        item.id !== ranking?.id &&
+        item.who5_percentage !== null &&
+        item.who5_percentage !== undefined
+    ) || null;
+
+  const animatedWho5Pct = useCountUp(ranking?.who5_percentage ?? 0, 700);
+  const who5Delta =
+    ranking?.who5_percentage !== null &&
+    ranking?.who5_percentage !== undefined &&
+    previousRanking?.who5_percentage !== null &&
+    previousRanking?.who5_percentage !== undefined
+      ? ranking.who5_percentage - previousRanking.who5_percentage
+      : null;
 
   const styles = getCategoryStyles(ranking?.support_category || 'Insufficient Data');
 
@@ -120,17 +140,28 @@ export const FinalRankingSummaryCard: React.FC<FinalRankingSummaryCardProps> = (
       </div>
 
       {isLoading ? (
-        <div className="py-8 flex items-center justify-center gap-2 text-xs font-semibold text-[#2D6A4F]">
-          <Loader2 className="w-4 h-4 animate-spin" />
-          <span>Loading your latest combined wellness profile...</span>
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
+          <div className="md:col-span-4 h-28 rounded-2xl skeleton-shimmer" />
+          <div className="md:col-span-3 h-28 rounded-2xl skeleton-shimmer" />
+          <div className="md:col-span-5 h-28 rounded-2xl skeleton-shimmer" />
         </div>
       ) : errorMsg ? (
-        <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-start gap-2.5">
-          <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-          <div className="space-y-1">
-            <p className="font-bold">Wellness Insights Notice</p>
-            <p className="text-amber-800">{errorMsg}</p>
+        <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5">
+            <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <p className="font-bold">Wellness Insights Notice</p>
+              <p className="text-amber-800">{errorMsg}</p>
+            </div>
           </div>
+          <button
+            type="button"
+            onClick={loadSummary}
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-white border border-amber-200 text-amber-900 font-bold hover:bg-amber-100 cursor-pointer shrink-0 btn-press"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>Retry</span>
+          </button>
         </div>
       ) : !ranking || !ranking.is_sufficient_data ? (
         <div className="p-5 rounded-2xl bg-[#f8faf8] border border-dashed border-[#d8e8dc] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -185,18 +216,39 @@ export const FinalRankingSummaryCard: React.FC<FinalRankingSummaryCardProps> = (
             </p>
           </div>
 
-          {/* Separate WHO-5 Result */}
+          {/* Separate WHO-5 Result + Historical Comparison */}
           <div className="md:col-span-3 p-4 rounded-2xl bg-[#f8faf8] border border-[#e5ebe6] space-y-1.5">
-            <span className="text-[10px] uppercase font-bold tracking-wider text-slate-500 block">
-              Latest WHO-5 Result
-            </span>
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-[10px] uppercase font-bold tracking-wider text-slate-500 block">
+                Latest WHO-5 Result
+              </span>
+              {who5Delta !== null && (
+                <span
+                  className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                    who5Delta > 0
+                      ? 'bg-emerald-100 text-emerald-800'
+                      : who5Delta < 0
+                        ? 'bg-rose-100 text-rose-800'
+                        : 'bg-slate-200 text-slate-700'
+                  }`}
+                >
+                  {who5Delta > 0 ? `+${who5Delta}%` : `${who5Delta}%`} vs prev
+                </span>
+              )}
+            </div>
             <div className="text-2xl font-black text-[#1B4332]">
-              {ranking.who5_percentage ?? '--'}%
+              {ranking.who5_percentage !== null && ranking.who5_percentage !== undefined
+                ? `${animatedWho5Pct}%`
+                : '--%'}
             </div>
             <p className="text-[11px] font-semibold text-[#2D6A4F]">
               {ranking.who5_raw_score ?? '--'}/25 • {ranking.who5_category || 'Measured'}
             </p>
-            <p className="text-[10px] text-slate-400">Well-being Index</p>
+            <p className="text-[10px] text-slate-400">
+              {previousRanking
+                ? `Previous: ${previousRanking.who5_percentage}% (${new Date(previousRanking.created_at).toLocaleDateString([], { month: 'short', day: 'numeric' })})`
+                : 'Well-being Index'}
+            </p>
           </div>
 
           {/* Dominant Emotional Patterns & Progress */}
